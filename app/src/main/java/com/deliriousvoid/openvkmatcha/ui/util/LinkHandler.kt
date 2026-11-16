@@ -15,7 +15,29 @@ object LinkHandler {
                host.contains("openvk.uk") || 
                host.contains("openvk.xyz") || 
                host.contains("openvk.su") ||
-               host.contains("ovk.to")
+               host.contains("ovk.to") ||
+               host.contains("vk.me")
+    }
+
+    fun isJoinLink(url: String): Boolean {
+        val normalizedUrl = if (!url.startsWith("http")) "https://$url" else url
+        val uri = try { Uri.parse(normalizedUrl) } catch (_: Exception) { return false }
+        val host = uri.host ?: ""
+        val path = uri.path?.trim('/') ?: ""
+
+        if (!isMirroredHost(host) && !isMirroredHost(url)) {
+            return false
+        }
+
+        val joinParam = uri.getQueryParameter("join")
+        val keyParam = uri.getQueryParameter("key")
+
+        return when {
+            !joinParam.isNullOrBlank() -> true
+            path == "join" && !keyParam.isNullOrBlank() -> true
+            path.startsWith("join/") && path.length > 5 -> true
+            else -> false
+        }
     }
 
     fun getRouteForUrl(url: String): String? {
@@ -26,6 +48,10 @@ object LinkHandler {
 
         if (!isMirroredHost(host) && !isMirroredHost(url)) {
             return null
+        }
+
+        if (isJoinLink(normalizedUrl)) {
+            return Routes.joinChatRoute(normalizedUrl)
         }
 
         return when {
@@ -96,6 +122,7 @@ object LinkHandler {
         onMusicClick: (Int) -> Unit,
         onPlaylistClick: (Int, Int) -> Unit = { _, _ -> },
         onChatClick: (Int) -> Unit = {},
+        onJoinChatClick: ((String) -> Unit)? = null,
         onExternalClick: (String) -> Unit = {
             try {
                 val intent = Intent(Intent.ACTION_VIEW, Uri.parse(it))
@@ -110,6 +137,23 @@ object LinkHandler {
 
         if (!isMirroredHost(host) && !isMirroredHost(url)) {
             onExternalClick(normalizedUrl)
+            return
+        }
+
+        if (isJoinLink(normalizedUrl)) {
+            if (onJoinChatClick != null) {
+                onJoinChatClick(normalizedUrl)
+            } else {
+                try {
+                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(normalizedUrl)).apply {
+                        setPackage(context.packageName)
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    context.startActivity(intent)
+                } catch (_: Exception) {
+                    onExternalClick(normalizedUrl)
+                }
+            }
             return
         }
 

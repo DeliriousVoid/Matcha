@@ -1,8 +1,12 @@
 package com.deliriousvoid.openvkmatcha.ui.screens.comments
 
+import androidx.compose.animation.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.Canvas
@@ -17,10 +21,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.Gesture
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -36,6 +43,7 @@ import coil.compose.AsyncImage
 import com.deliriousvoid.openvkmatcha.R
 import com.deliriousvoid.openvkmatcha.ui.util.matchaStringResource
 import com.deliriousvoid.openvkmatcha.data.model.Comment
+import com.deliriousvoid.openvkmatcha.data.model.LikersTarget
 import com.deliriousvoid.openvkmatcha.data.model.Post
 import com.deliriousvoid.openvkmatcha.ui.components.DeleteConfirmationDialog
 import com.deliriousvoid.openvkmatcha.ui.components.EditPostDialog
@@ -44,6 +52,7 @@ import com.deliriousvoid.openvkmatcha.ui.components.LoadingBox
 import com.deliriousvoid.openvkmatcha.ui.components.PostCard
 import com.deliriousvoid.openvkmatcha.ui.components.ParsedText
 import com.deliriousvoid.openvkmatcha.ui.components.RepostBottomSheet
+import com.deliriousvoid.openvkmatcha.ui.components.LikersBottomSheet
 import com.deliriousvoid.openvkmatcha.ui.components.CommentAttachmentsList
 import com.deliriousvoid.openvkmatcha.ui.components.ImageViewer
 import com.deliriousvoid.openvkmatcha.ui.components.VerifiedBadge
@@ -63,9 +72,24 @@ import com.deliriousvoid.openvkmatcha.ui.viewmodel.RepostViewModel
 import com.deliriousvoid.openvkmatcha.util.downloadDocument
 import com.deliriousvoid.openvkmatcha.data.model.AttachmentType
 import com.deliriousvoid.openvkmatcha.data.model.PendingAttachment
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.material.icons.filled.Keyboard
+import androidx.compose.material.icons.filled.Mood
+import com.deliriousvoid.openvkmatcha.ui.components.StickerPickerPanel
+import com.deliriousvoid.openvkmatcha.data.model.StickerItem
+import com.deliriousvoid.openvkmatcha.data.model.StickerPack
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AttachFile
+import androidx.compose.material.icons.filled.Photo
+import androidx.compose.material.icons.filled.Videocam
 import android.provider.OpenableColumns
 
 @Composable
@@ -76,6 +100,8 @@ fun CommentsScreen(
     onOpenPlaylist: (Int, Int, String) -> Unit = { _, _, _ -> },
     onOpenComments: (Int, Int) -> Unit = { _, _ -> },
     onOpenMusic: (Int, String) -> Unit = { _, _ -> },
+    onOpenGraffiti: () -> Unit = {},
+    resultGraffiti: android.net.Uri? = null,
     viewModel: CommentsViewModel = viewModel(factory = CommentsViewModel.factory(ownerId, postId)),
     musicActionsViewModel: MusicActionsViewModel = viewModel(factory = MusicActionsViewModel.factory()),
     playerViewModel: PlayerViewModel = viewModel(factory = PlayerViewModel.factory()),
@@ -104,9 +130,18 @@ fun CommentsScreen(
     var showDocsPicker by remember { mutableStateOf(false) }
     var viewerInitialIndex by remember { mutableIntStateOf(-1) }
     var activeCommentForViewer by remember { mutableStateOf<Comment?>(null) }
+    var likersTarget by remember { mutableStateOf<LikersTarget?>(null) }
 
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         uri?.let { viewModel.addAttachment(it, AttachmentType.PHOTO) }
+    }
+
+    var lastConsumedGraffiti by rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(resultGraffiti) {
+        if (resultGraffiti != null && resultGraffiti.toString() != lastConsumedGraffiti) {
+            lastConsumedGraffiti = resultGraffiti.toString()
+            viewModel.addAttachment(resultGraffiti, AttachmentType.GRAFFITI, name = "graffiti_${System.currentTimeMillis()}.png")
+        }
     }
 
     LaunchedEffect(Unit) {
@@ -157,6 +192,7 @@ fun CommentsScreen(
                             PostCard(
                                 post = post,
                                 onLikeClick = { viewModel.toggleLikePost(post) },
+                                onLikeLongClick = { likersTarget = LikersTarget("post", post.ownerId, post.id, post.likeCount) },
                                 onCommentClick = { oId, pId ->
                                     if (oId != post.ownerId || pId != post.id) {
                                         onOpenComments(oId, pId)
@@ -184,6 +220,8 @@ fun CommentsScreen(
                                 currentUserId = state.currentUserId,
                                 onEditClick = { editingPost = it },
                                 onDeleteClick = { postToDelete = it },
+                                onArchiveClick = { viewModel.archivePost(it) },
+                                onUnarchiveClick = { viewModel.unarchivePost(it) },
                                 onReportClick = { reportingPost = it },
                                 onPollVote = { p, answers -> viewModel.votePoll(p, answers) },
                                 onGeoClick = { com.deliriousvoid.openvkmatcha.ui.util.LinkHandler.handleGeo(context, it) },
@@ -215,6 +253,7 @@ fun CommentsScreen(
                             onMusicClick = { onOpenMusic(it, "") },
                             onPlaylistClick = { oId, pId -> onOpenPlaylist(oId, pId, "") },
                             onLikeClick = { viewModel.toggleLike(comment) },
+                            onLikeLongClick = { likersTarget = LikersTarget("comment", comment.ownerId, comment.id, comment.likeCount) },
                             onReplyClick = { viewModel.replyTo(comment) },
                             onEditClick = { viewModel.startEditing(comment) },
                             onDeleteClick = { commentToDelete = comment },
@@ -261,12 +300,18 @@ fun CommentsScreen(
             fromGroup = state.fromGroup,
             isDeveloperMode = state.isDeveloperMode,
             pendingAttachments = state.pendingAttachments,
+            stickerPacks = state.stickerPacks,
+            recentStickers = state.recentStickers,
+            isLoadingStickers = state.isLoadingStickers,
+            onLoadStickerPacks = viewModel::loadStickerPacks,
+            onSelectSticker = viewModel::sendSticker,
             onCancelEdit = viewModel::cancelEditing,
             onCancelReply = viewModel::cancelReply,
             onTextChange = viewModel::updateInput,
             onFromGroupChange = viewModel::setFromGroup,
             onRemoveAttachment = viewModel::removeAttachment,
             onAddPhoto = { photoPicker.launch("image/*") },
+            onAddGraffiti = onOpenGraffiti,
             onAddVideo = { showVideoPicker = true },
             onAddAudio = { showMusicPicker = true },
             onAddDoc = { showDocsPicker = true },
@@ -337,6 +382,14 @@ fun CommentsScreen(
         )
     }
 
+    likersTarget?.let { target ->
+        LikersBottomSheet(
+            target = target,
+            onDismiss = { likersTarget = null },
+            onOpenProfile = { onOpenProfile(it) }
+        )
+    }
+
     postToDelete?.let { post ->
         DeleteConfirmationDialog(
             title = androidx.compose.ui.res.stringResource(com.deliriousvoid.openvkmatcha.R.string.post_delete_confirm),
@@ -404,6 +457,7 @@ fun CommentItem(
     onMusicClick: (Int) -> Unit = {},
     onPlaylistClick: (Int, Int) -> Unit = { _, _ -> },
     onLikeClick: () -> Unit,
+    onLikeLongClick: () -> Unit = {},
     onReplyClick: () -> Unit,
     onEditClick: () -> Unit,
     onDeleteClick: () -> Unit,
@@ -424,6 +478,8 @@ fun CommentItem(
 ) {
     var showMenu by remember { mutableStateOf(false) }
     val clipboardManager = androidx.compose.ui.platform.LocalClipboardManager.current
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val haptic = LocalHapticFeedback.current
     val primaryColor = MaterialTheme.colorScheme.primary
 
     Box(
@@ -499,7 +555,7 @@ fun CommentItem(
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.clickable { onAuthorClick() }
                 )
-                if (comment.authorVerified || com.deliriousvoid.openvkmatcha.Constants.CUSTOM_VERIFIED_IDS.contains(comment.fromId)) {
+                if (comment.authorVerified || com.deliriousvoid.openvkmatcha.Constants.isCustomVerified(comment.fromId)) {
                     Spacer(modifier = Modifier.width(4.dp))
                     VerifiedBadge(userId = comment.fromId, isVerified = comment.authorVerified)
                 }
@@ -530,6 +586,18 @@ fun CommentItem(
                                     clipboardManager.setText(androidx.compose.ui.text.AnnotatedString(comment.text))
                                 }
                             )
+                            if (com.deliriousvoid.openvkmatcha.util.StringUtils.isCopyRawJsonEnabled(context)) {
+                                DropdownMenuItem(
+                                    text = { Text(matchaStringResource(R.string.action_copy_raw_json)) },
+                                    leadingIcon = { Icon(Icons.Default.Code, null) },
+                                    onClick = {
+                                        showMenu = false
+                                        val jsonText = comment.rawJson ?: "{ \"id\": ${comment.id}, \"text\": \"${comment.text}\" }"
+                                        clipboardManager.setText(androidx.compose.ui.text.AnnotatedString(jsonText))
+                                        android.widget.Toast.makeText(context, R.string.json_copied, android.widget.Toast.LENGTH_SHORT).show()
+                                    }
+                                )
+                            }
                             if (isOwn) {
                                 DropdownMenuItem(
                                     text = { Text(matchaStringResource(R.string.action_edit)) },
@@ -570,6 +638,7 @@ fun CommentItem(
                 audios = comment.audios,
                 documents = comment.documents,
                 poll = comment.poll,
+                sticker = comment.sticker,
                 onAudioClick = onAudioClick,
                 onAudioToggleAdded = onAudioToggleAdded,
                 onAudioDownload = onAudioDownload,
@@ -590,7 +659,13 @@ fun CommentItem(
                 horizontalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 Row(
-                    modifier = Modifier.clickable { onLikeClick() },
+                    modifier = Modifier.combinedClickable(
+                        onClick = { onLikeClick() },
+                        onLongClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onLikeLongClick()
+                        }
+                    ),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
@@ -631,19 +706,33 @@ fun CommentInput(
     fromGroup: Boolean = false,
     isDeveloperMode: Boolean = false,
     pendingAttachments: List<PendingAttachment> = emptyList(),
+    stickerPacks: List<StickerPack> = emptyList(),
+    recentStickers: List<StickerItem> = emptyList(),
+    isLoadingStickers: Boolean = false,
+    onLoadStickerPacks: () -> Unit = {},
+    onSelectSticker: (StickerItem) -> Unit = {},
     onCancelEdit: () -> Unit,
     onCancelReply: () -> Unit = {},
     onTextChange: (String) -> Unit,
     onFromGroupChange: (Boolean) -> Unit = {},
     onRemoveAttachment: (PendingAttachment) -> Unit,
     onAddPhoto: () -> Unit,
+    onAddGraffiti: () -> Unit = {},
     onAddVideo: () -> Unit,
     onAddAudio: () -> Unit,
     onAddDoc: () -> Unit,
     onSend: () -> Unit
 ) {
     var showAttachMenu by remember { mutableStateOf(false) }
+    var showStickerPicker by remember { mutableStateOf(false) }
     var textFieldValue by remember { mutableStateOf(TextFieldValue(text, TextRange(text.length))) }
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val focusRequester = remember { FocusRequester() }
+
+    BackHandler(enabled = showStickerPicker) {
+        showStickerPicker = false
+    }
 
     LaunchedEffect(text) {
         if (text != textFieldValue.text) {
@@ -651,6 +740,12 @@ fun CommentInput(
                 text = text,
                 selection = TextRange(text.length)
             )
+        }
+    }
+
+    LaunchedEffect(textFieldValue.text) {
+        if (textFieldValue.text.isNotEmpty() && showStickerPicker) {
+            showStickerPicker = false
         }
     }
 
@@ -746,33 +841,27 @@ fun CommentInput(
                     .padding(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(onClick = { showAttachMenu = true }) {
-                    Icon(Icons.Default.Add, matchaStringResource(R.string.attach), tint = MaterialTheme.colorScheme.primary)
-                    
-                    DropdownMenu(
-                        expanded = showAttachMenu,
-                        onDismissRequest = { showAttachMenu = false }
-                    ) {
-                        DropdownMenuItem(
-                            text = { Text(matchaStringResource(R.string.attachment_photo)) },
-                            onClick = { showAttachMenu = false; onAddPhoto() }
-                        )
-                        if (isDeveloperMode) {
-                            DropdownMenuItem(
-                                text = { Text(matchaStringResource(R.string.attachment_video)) },
-                                onClick = { showAttachMenu = false; onAddVideo() }
-                            )
+                AnimatedVisibility(
+                    visible = textFieldValue.text.isEmpty(),
+                    enter = fadeIn() + expandHorizontally(),
+                    exit = fadeOut() + shrinkHorizontally()
+                ) {
+                    IconButton(onClick = {
+                        if (!showStickerPicker) {
+                            showStickerPicker = true
+                            onLoadStickerPacks()
+                            focusManager.clearFocus()
+                            keyboardController?.hide()
+                        } else {
+                            showStickerPicker = false
+                            focusRequester.requestFocus()
+                            keyboardController?.show()
                         }
-                        DropdownMenuItem(
-                            text = { Text(matchaStringResource(R.string.attachment_audio)) },
-                            onClick = { showAttachMenu = false; onAddAudio() }
+                    }) {
+                        Icon(
+                            imageVector = if (showStickerPicker) Icons.Default.Keyboard else Icons.Default.Mood,
+                            contentDescription = "Стикеры"
                         )
-                        if (isDeveloperMode) {
-                            DropdownMenuItem(
-                                text = { Text(matchaStringResource(R.string.attachment_document)) },
-                                onClick = { showAttachMenu = false; onAddDoc() }
-                            )
-                        }
                     }
                 }
 
@@ -784,7 +873,14 @@ fun CommentInput(
                             onTextChange(it.text)
                         }
                     },
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .focusRequester(focusRequester)
+                        .onFocusChanged { focusState ->
+                            if (focusState.isFocused && showStickerPicker) {
+                                showStickerPicker = false
+                            }
+                        },
                     placeholder = { Text(matchaStringResource(R.string.comment_placeholder)) },
                     maxLines = 5,
                     shape = RoundedCornerShape(24.dp),
@@ -796,7 +892,54 @@ fun CommentInput(
                         unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
                     )
                 )
-                
+
+                Box {
+                    IconButton(
+                        onClick = { showAttachMenu = true },
+                        enabled = pendingAttachments.size < 10 && !isSending
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.AttachFile,
+                            contentDescription = matchaStringResource(R.string.attach)
+                        )
+                    }
+
+                    DropdownMenu(
+                        expanded = showAttachMenu,
+                        onDismissRequest = { showAttachMenu = false }
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text(matchaStringResource(R.string.attachment_photo)) },
+                            leadingIcon = { Icon(Icons.Default.Photo, null) },
+                            onClick = { showAttachMenu = false; onAddPhoto() }
+                        )
+                        DropdownMenuItem(
+                            text = { Text(matchaStringResource(R.string.graffiti)) },
+                            leadingIcon = { Icon(Icons.Default.Gesture, null) },
+                            onClick = { showAttachMenu = false; onAddGraffiti() }
+                        )
+                        if (isDeveloperMode) {
+                            DropdownMenuItem(
+                                text = { Text(matchaStringResource(R.string.attachment_video)) },
+                                leadingIcon = { Icon(Icons.Default.Videocam, null) },
+                                onClick = { showAttachMenu = false; onAddVideo() }
+                            )
+                        }
+                        DropdownMenuItem(
+                            text = { Text(matchaStringResource(R.string.attachment_audio)) },
+                            leadingIcon = { Icon(Icons.Default.MusicNote, null) },
+                            onClick = { showAttachMenu = false; onAddAudio() }
+                        )
+                        if (isDeveloperMode) {
+                            DropdownMenuItem(
+                                text = { Text(matchaStringResource(R.string.attachment_document)) },
+                                leadingIcon = { Icon(Icons.Default.Description, null) },
+                                onClick = { showAttachMenu = false; onAddDoc() }
+                            )
+                        }
+                    }
+                }
+
                 if (isSending) {
                     CircularProgressIndicator(
                         modifier = Modifier.size(24.dp).padding(8.dp),
@@ -805,15 +948,29 @@ fun CommentInput(
                 } else {
                     IconButton(
                         onClick = onSend,
-                        enabled = text.isNotBlank() || pendingAttachments.isNotEmpty()
+                        enabled = text.isNotBlank() || pendingAttachments.isNotEmpty(),
+                        colors = IconButtonDefaults.iconButtonColors(
+                            contentColor = MaterialTheme.colorScheme.primary
+                        )
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.Send,
-                            contentDescription = matchaStringResource(R.string.action_send),
-                            tint = if (text.isNotBlank() || pendingAttachments.isNotEmpty()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                            contentDescription = matchaStringResource(R.string.action_send)
                         )
                     }
                 }
+            }
+
+            AnimatedVisibility(visible = showStickerPicker) {
+                StickerPickerPanel(
+                    stickerPacks = stickerPacks,
+                    recentStickers = recentStickers,
+                    isLoading = isLoadingStickers,
+                    onStickerSelected = { sticker ->
+                        onSelectSticker(sticker)
+                        showStickerPicker = false
+                    }
+                )
             }
         }
     }
@@ -836,7 +993,7 @@ fun PendingAttachmentItem(
                 .background(MaterialTheme.colorScheme.surfaceVariant)
         ) {
             when (attachment.type) {
-                AttachmentType.PHOTO -> {
+                AttachmentType.PHOTO, AttachmentType.GRAFFITI -> {
                     AsyncImage(
                         model = attachment.uri,
                         contentDescription = null,

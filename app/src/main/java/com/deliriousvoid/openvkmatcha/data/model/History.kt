@@ -7,6 +7,7 @@ data class AuthorInfo(
     val verified: Boolean = false,
     val online: Boolean = false,
     val mobileOnline: Boolean = false,
+    val lastSeen: LastSeen? = null,
 )
 
 data class ParsedHistory(

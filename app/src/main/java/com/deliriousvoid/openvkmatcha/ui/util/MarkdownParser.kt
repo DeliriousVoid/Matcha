@@ -17,23 +17,29 @@ object MarkdownParser {
     private val parser = Parser.builder().build()
 
     private fun getColorMap(): Map<String, Color> {
-        val lm = com.deliriousvoid.openvkmatcha.OpenVKMatchaApp.instance.languageManager
+        val lm = try {
+            com.deliriousvoid.openvkmatcha.OpenVKMatchaApp.instance.languageManager
+        } catch (_: Throwable) {
+            null
+        }
         val map = mutableMapOf(
             "red" to Color(0xFFE64646),
-            lm.getStringOrDefault(com.deliriousvoid.openvkmatcha.R.string.color_red).lowercase() to Color(0xFFE64646),
             "orange" to Color(0xFFFF9800),
-            lm.getStringOrDefault(com.deliriousvoid.openvkmatcha.R.string.color_orange).lowercase() to Color(0xFFFF9800),
             "yellow" to Color(0xFFFFEB3B),
-            lm.getStringOrDefault(com.deliriousvoid.openvkmatcha.R.string.color_yellow).lowercase() to Color(0xFFFFEB3B),
             "green" to Color(0xFF4BB34B),
-            lm.getStringOrDefault(com.deliriousvoid.openvkmatcha.R.string.color_green).lowercase() to Color(0xFF4BB34B),
             "blue" to Color(0xFF2196F3),
-            lm.getStringOrDefault(com.deliriousvoid.openvkmatcha.R.string.color_blue).lowercase() to Color(0xFF2196F3),
             "purple" to Color(0xFF9C27B0),
-            lm.getStringOrDefault(com.deliriousvoid.openvkmatcha.R.string.color_purple).lowercase() to Color(0xFF9C27B0),
-            "gray" to Color(0xFF818C99),
-            lm.getStringOrDefault(com.deliriousvoid.openvkmatcha.R.string.color_gray).lowercase() to Color(0xFF818C99)
+            "gray" to Color(0xFF818C99)
         )
+        if (lm != null) {
+            lm.getStringOrDefault(com.deliriousvoid.openvkmatcha.R.string.color_red).lowercase().takeIf { it.isNotBlank() }?.let { map[it] = Color(0xFFE64646) }
+            lm.getStringOrDefault(com.deliriousvoid.openvkmatcha.R.string.color_orange).lowercase().takeIf { it.isNotBlank() }?.let { map[it] = Color(0xFFFF9800) }
+            lm.getStringOrDefault(com.deliriousvoid.openvkmatcha.R.string.color_yellow).lowercase().takeIf { it.isNotBlank() }?.let { map[it] = Color(0xFFFFEB3B) }
+            lm.getStringOrDefault(com.deliriousvoid.openvkmatcha.R.string.color_green).lowercase().takeIf { it.isNotBlank() }?.let { map[it] = Color(0xFF4BB34B) }
+            lm.getStringOrDefault(com.deliriousvoid.openvkmatcha.R.string.color_blue).lowercase().takeIf { it.isNotBlank() }?.let { map[it] = Color(0xFF2196F3) }
+            lm.getStringOrDefault(com.deliriousvoid.openvkmatcha.R.string.color_purple).lowercase().takeIf { it.isNotBlank() }?.let { map[it] = Color(0xFF9C27B0) }
+            lm.getStringOrDefault(com.deliriousvoid.openvkmatcha.R.string.color_gray).lowercase().takeIf { it.isNotBlank() }?.let { map[it] = Color(0xFF818C99) }
+        }
         // Add hardcoded Russian fallbacks for compatibility
         map["красный"] = Color(0xFFE64646)
         map["оранжевый"] = Color(0xFFFF9800)
@@ -47,12 +53,20 @@ object MarkdownParser {
         return map
     }
 
-    fun parse(text: String, primaryColor: Color): AnnotatedString {
-        val root = parser.parse(text)
-        return buildAnnotatedString {
-            val visitor = MarkdownVisitor(this, primaryColor, getColorMap())
-            root.accept(visitor)
-            visitor.popAll()
+    fun parse(text: String, primaryColor: Color, parseMarkdown: Boolean = true): AnnotatedString {
+        return if (parseMarkdown) {
+            val root = parser.parse(text)
+            buildAnnotatedString {
+                val visitor = MarkdownVisitor(this, primaryColor, getColorMap())
+                root.accept(visitor)
+                visitor.popAll()
+            }
+        } else {
+            buildAnnotatedString {
+                val visitor = MarkdownVisitor(this, primaryColor, getColorMap())
+                visitor.processTextDirectly(text)
+                visitor.popAll()
+            }
         }
     }
 
@@ -63,6 +77,10 @@ object MarkdownParser {
     ) : AbstractVisitor() {
 
         private val activeColorTags = mutableListOf<String>()
+
+        fun processTextDirectly(text: String) {
+            processText(text)
+        }
 
         fun popAll() {
             while (activeColorTags.isNotEmpty()) {
@@ -172,10 +190,19 @@ object MarkdownParser {
             val path = uri?.path?.trim('/') ?: ""
             val host = uri?.host ?: ""
 
-            val currentHost = com.deliriousvoid.openvkmatcha.OpenVKMatchaApp.instance.tokenManager.getWebInstanceHost()
-            val isOvk = host.contains(currentHost) || host.contains("openvk.org") || host.contains("openvk.uk") || host.contains("openvk.su") || host.contains("ovk.to")
+            val currentHost = try {
+                com.deliriousvoid.openvkmatcha.OpenVKMatchaApp.instance.tokenManager.getWebInstanceHost()
+            } catch (_: Throwable) {
+                "openvk.uk"
+            }
+            val isOvk = host.contains(currentHost) || host.contains("openvk.org") || host.contains("openvk.uk") || host.contains("openvk.su") || host.contains("ovk.to") || host.contains("vk.me")
 
             when {
+                isOvk && LinkHandler.isJoinLink(url) -> {
+                    builder.pushStringAnnotation(tag = "URL", annotation = url)
+                    builder.withStyle(SpanStyle(color = primaryColor, textDecoration = TextDecoration.Underline)) { append(displayText) }
+                    builder.pop()
+                }
                 isOvk && path.startsWith("id") && path.substring(2).all { it.isDigit() } -> {
                     val id = if (path == "id0") "0" else path.substring(2)
                     builder.pushStringAnnotation(tag = "PROFILE", annotation = id)
@@ -206,7 +233,7 @@ object MarkdownParser {
                     builder.withStyle(SpanStyle(color = primaryColor, textDecoration = TextDecoration.Underline)) { append(displayText) }
                     builder.pop()
                 }
-                isOvk && path.isNotBlank() && !path.contains("/") -> {
+                isOvk && path.isNotBlank() && !path.contains("/") && !listOf("token", "method", "api", "docs", "apps", "im", "join").contains(path.lowercase()) -> {
                     builder.pushStringAnnotation(tag = "PROFILE", annotation = path)
                     builder.withStyle(SpanStyle(color = primaryColor, textDecoration = TextDecoration.Underline)) { append(displayText) }
                     builder.pop()

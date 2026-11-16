@@ -133,6 +133,22 @@ class FeedRepository(private val api: OpenVKApi) {
         )
     )
 
+    suspend fun archivePost(ownerId: Int, postId: Int) = api.callMethod(
+        "wall.archive",
+        mapOf(
+            "owner_id" to ownerId.toString(),
+            "post_id" to postId.toString()
+        )
+    )
+
+    suspend fun unarchivePost(ownerId: Int, postId: Int) = api.callMethod(
+        "wall.reveal",
+        mapOf(
+            "owner_id" to ownerId.toString(),
+            "post_id" to postId.toString()
+        )
+    )
+
     suspend fun addPollVote(ownerId: Int, pollId: Int, answerIds: List<Int>) = api.callMethod(
         "polls.addVote",
         mapOf(

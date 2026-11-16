@@ -5,6 +5,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.HorizontalPager
@@ -20,9 +21,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -33,7 +36,7 @@ import com.deliriousvoid.openvkmatcha.ui.theme.LocalExtraColors
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun ImageViewer(
     imageUrls: List<String>,
@@ -41,9 +44,11 @@ fun ImageViewer(
     onDismiss: () -> Unit,
     post: Post? = null,
     onLikeClick: () -> Unit = {},
+    onLikeLongClick: () -> Unit = {},
     onCommentClick: (Int, Int) -> Unit = { _, _ -> },
     onRepostClick: () -> Unit = {}
 ) {
+    val haptic = LocalHapticFeedback.current
     val pagerState = rememberPagerState(initialPage = initialIndex, pageCount = { imageUrls.size })
     var showMenu by remember { mutableStateOf(false) }
     var showUI by remember { mutableStateOf(true) }
@@ -202,7 +207,13 @@ fun ImageViewer(
                             ) {
                                 // Like
                                 Row(
-                                    modifier = Modifier.clickable(onClick = onLikeClick),
+                                    modifier = Modifier.combinedClickable(
+                                        onClick = onLikeClick,
+                                        onLongClick = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            onLikeLongClick()
+                                        }
+                                    ),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Icon(

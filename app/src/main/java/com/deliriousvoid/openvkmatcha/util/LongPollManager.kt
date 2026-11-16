@@ -39,7 +39,13 @@ class LongPollManager(
         fun onNewMessage(messageId: Int, peerId: Int, timestamp: Long, text: String, fromId: Int, isOut: Boolean)
         fun onMessageRead(peerId: Int, localId: Int) {}
         fun onIncomingMessagesRead(peerId: Int, localId: Int) {}
+        fun onIncomingMessagesRead(peerId: Int, localId: Int, count: Int) {
+            onIncomingMessagesRead(peerId, localId)
+        }
         fun onOutgoingMessagesRead(peerId: Int, localId: Int) {}
+        fun onOutgoingMessagesRead(peerId: Int, localId: Int, count: Int) {
+            onOutgoingMessagesRead(peerId, localId)
+        }
         fun onMessageEdit(messageId: Int, peerId: Int, newText: String) {}
         fun onMessageDelete(messageId: Int, peerId: Int) {}
         fun onUserTyping(peerId: Int, userId: Int) {}
@@ -243,11 +249,21 @@ class LongPollManager(
                 val type = update.getInt(0)
                 
                 when (type) {
-                    3 -> {
-                        // [3, message_id, flags, peer_id]
+                    1 -> {
+                        // [1, message_id, flags, peer_id]
                         val msgId = update.optInt(1)
                         val flags = update.optInt(2)
-                        val rawPeerId = update.optInt(3)
+                        val rawPeerId = if (update.length() > 3) update.optInt(3) else 0
+                        val peerId = normalizePeerId(rawPeerId, flags)
+                        if ((flags and 1) == 0) {
+                            notify { it.onMessageRead(peerId, msgId) }
+                        }
+                    }
+                    3 -> {
+                        // [3, message_id, flags/mask, peer_id]
+                        val msgId = update.optInt(1)
+                        val flags = update.optInt(2)
+                        val rawPeerId = if (update.length() > 3) update.optInt(3) else 0
                         val peerId = normalizePeerId(rawPeerId, flags)
                         notify { it.onMessageRead(peerId, msgId) }
                     }
@@ -260,11 +276,20 @@ class LongPollManager(
                         val text = update.optString(5)
                         notify { it.onMessageEdit(msgId, peerId, text) }
                     }
-                    6, 7 -> {
+                    6 -> {
                         val rawPeerId = update.getInt(1)
                         val peerId = normalizePeerId(rawPeerId)
                         val localId = update.getInt(2)
-                        notify { it.onMessageRead(peerId, localId) }
+                        val count = if (update.length() > 3) update.optInt(3, -1) else -1
+                        notify { it.onIncomingMessagesRead(peerId, localId, count) }
+                        scope.launch { AppEvents.emitRefreshNotifications() }
+                    }
+                    7 -> {
+                        val rawPeerId = update.getInt(1)
+                        val peerId = normalizePeerId(rawPeerId)
+                        val localId = update.getInt(2)
+                        val count = if (update.length() > 3) update.optInt(3, -1) else -1
+                        notify { it.onOutgoingMessagesRead(peerId, localId, count) }
                         scope.launch { AppEvents.emitRefreshNotifications() }
                     }
                     8, 9 -> {

@@ -57,7 +57,7 @@ fun CreateChatScreen(
             actions = {
                 TextButton(
                     onClick = { viewModel.createChat(context, onChatCreated) },
-                    enabled = state.title.isNotBlank() && state.selectedUserIds.isNotEmpty() && !state.isCreating
+                    enabled = state.title.isNotBlank() && !state.isCreating
                 ) {
                     if (state.isCreating) {
                         CircularProgressIndicator(modifier = Modifier.size(20.dp))

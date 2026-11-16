@@ -3,6 +3,7 @@ package com.deliriousvoid.openvkmatcha.ui.screens.profile
 import android.content.Intent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -18,7 +19,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Android
 import androidx.compose.material.icons.filled.Cake
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Home
@@ -27,15 +27,16 @@ import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Phone
-import androidx.compose.material.icons.filled.PhoneIphone
-import androidx.compose.material.icons.filled.GroupAdd
-import androidx.compose.material.icons.filled.GroupRemove
+import com.deliriousvoid.openvkmatcha.ui.components.GroupMembershipIcon
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.PersonRemove
 import androidx.compose.material.icons.filled.Public
-import androidx.compose.material.icons.filled.Smartphone
 import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Wc
+import androidx.compose.material.icons.filled.Archive
+import androidx.compose.material.icons.filled.Code
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.automirrored.filled.Article
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material3.DropdownMenuItem
@@ -66,6 +67,7 @@ import androidx.compose.ui.res.painterResource
 import com.deliriousvoid.openvkmatcha.R
 import com.deliriousvoid.openvkmatcha.ui.util.matchaStringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
@@ -77,11 +79,14 @@ import com.deliriousvoid.openvkmatcha.ui.components.ReportDialog
 import com.deliriousvoid.openvkmatcha.ui.components.ImageViewer
 import com.deliriousvoid.openvkmatcha.ui.components.OnlineIndicator
 import com.deliriousvoid.openvkmatcha.ui.util.formatLastSeen
+import com.deliriousvoid.openvkmatcha.ui.util.getPlatformIconRes
 import com.deliriousvoid.openvkmatcha.ui.components.VerifiedBadge
 import com.deliriousvoid.openvkmatcha.ui.components.ErrorText
 import com.deliriousvoid.openvkmatcha.ui.components.LoadingBox
 import com.deliriousvoid.openvkmatcha.ui.components.PostCard
 import com.deliriousvoid.openvkmatcha.ui.components.RepostBottomSheet
+import com.deliriousvoid.openvkmatcha.ui.components.LikersBottomSheet
+import com.deliriousvoid.openvkmatcha.data.model.LikersTarget
 import com.deliriousvoid.openvkmatcha.ui.viewmodel.SettingsViewModel
 import com.deliriousvoid.openvkmatcha.ui.viewmodel.ProfileViewModel
 import com.deliriousvoid.openvkmatcha.ui.viewmodel.MusicActionsViewModel
@@ -130,6 +135,7 @@ fun ProfileScreen(
     var postToDelete by remember { mutableStateOf<com.deliriousvoid.openvkmatcha.data.model.Post?>(null) }
     var reportingProfile by remember { mutableStateOf<UserProfile?>(null) }
     var reportingPost by remember { mutableStateOf<com.deliriousvoid.openvkmatcha.data.model.Post?>(null) }
+    var likersTarget by remember { mutableStateOf<LikersTarget?>(null) }
 
     LaunchedEffect(state.profile) {
         state.profile?.let { profile ->
@@ -222,12 +228,15 @@ fun ProfileScreen(
                     onOpenEditGroup = onOpenEditGroup,
                     onOpenCreatePost = onOpenCreatePost,
                     onLikeClick = viewModel::toggleLike,
+                    onLikeLongClick = { likersTarget = LikersTarget("post", it.ownerId, it.id, it.likeCount) },
                     onRepostClick = { sharingPost = it },
                     currentUserId = state.currentUserId,
                     onEditClick = { editingPost = it },
                     onDeleteClick = { postToDelete = it },
                     onPinClick = viewModel::pinPost,
                     onUnpinClick = viewModel::unpinPost,
+                    onArchiveClick = viewModel::archivePost,
+                    onUnarchiveClick = viewModel::unarchivePost,
                     onReportClick = { reportingProfile = it },
                     onReportPost = { reportingPost = it },
                     onIgnoreClick = { viewModel.toggleIgnore(it) },
@@ -246,6 +255,8 @@ fun ProfileScreen(
                     clipboardManager = clipboardManager,
                     onFriendAction = { viewModel.toggleFriendship() },
                     onGroupAction = { viewModel.toggleGroupMembership() },
+                    isArchivedWall = state.isArchivedWall,
+                    onToggleArchivedWall = viewModel::toggleArchivedWall,
                     modifier = Modifier.fillMaxSize()
                 )
             }
@@ -257,6 +268,14 @@ fun ProfileScreen(
             post = post,
             onDismiss = { sharingPost = null },
             viewModel = repostViewModel
+        )
+    }
+
+    likersTarget?.let { target ->
+        LikersBottomSheet(
+            target = target,
+            onDismiss = { likersTarget = null },
+            onOpenProfile = onOpenProfile
         )
     }
 
@@ -323,12 +342,15 @@ private fun ProfileContent(
     onOpenEditGroup: (Int) -> Unit = {},
     onOpenCreatePost: (Int) -> Unit = {},
     onLikeClick: (com.deliriousvoid.openvkmatcha.data.model.Post) -> Unit,
+    onLikeLongClick: ((com.deliriousvoid.openvkmatcha.data.model.Post) -> Unit)? = null,
     onRepostClick: (com.deliriousvoid.openvkmatcha.data.model.Post) -> Unit,
     currentUserId: Int? = null,
     onEditClick: (com.deliriousvoid.openvkmatcha.data.model.Post) -> Unit = {},
     onDeleteClick: (com.deliriousvoid.openvkmatcha.data.model.Post) -> Unit = {},
     onPinClick: (com.deliriousvoid.openvkmatcha.data.model.Post) -> Unit = {},
     onUnpinClick: (com.deliriousvoid.openvkmatcha.data.model.Post) -> Unit = {},
+    onArchiveClick: (com.deliriousvoid.openvkmatcha.data.model.Post) -> Unit = {},
+    onUnarchiveClick: (com.deliriousvoid.openvkmatcha.data.model.Post) -> Unit = {},
     onReportPost: (com.deliriousvoid.openvkmatcha.data.model.Post) -> Unit = {},
     onPollVote: (com.deliriousvoid.openvkmatcha.data.model.Post, List<Int>) -> Unit = { _, _ -> },
     onGeoClick: (com.deliriousvoid.openvkmatcha.data.model.Geo) -> Unit = {},
@@ -347,6 +369,8 @@ private fun ProfileContent(
     clipboardManager: androidx.compose.ui.platform.ClipboardManager,
     onFriendAction: () -> Unit = {},
     onGroupAction: () -> Unit = {},
+    isArchivedWall: Boolean = false,
+    onToggleArchivedWall: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var isExpanded by remember { mutableStateOf(false) }
@@ -399,7 +423,7 @@ private fun ProfileContent(
                                         style = MaterialTheme.typography.titleLarge,
                                         fontWeight = FontWeight.Bold,
                                     )
-                                    if (profile.verified || com.deliriousvoid.openvkmatcha.Constants.CUSTOM_VERIFIED_IDS.contains(profile.id)) {
+                                    if (profile.verified || com.deliriousvoid.openvkmatcha.Constants.isCustomVerified(profile.id)) {
                                         Spacer(modifier = Modifier.width(6.dp))
                                         VerifiedBadge(
                                             userId = profile.id,
@@ -422,35 +446,15 @@ private fun ProfileContent(
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.primary
                                         )
-                                        if (profile.mobileOnline) {
+                                        val iconRes = getPlatformIconRes(profile.lastSeen?.platform, profile.mobileOnline)
+                                        if (iconRes != 0) {
                                             Spacer(modifier = Modifier.width(4.dp))
-                                            val platform = profile.lastSeen?.platform
-                                            when (platform) {
-                                                2, 3 -> Icon(
-                                                    imageVector = Icons.Default.PhoneIphone,
-                                                    contentDescription = "iPhone",
-                                                    modifier = Modifier.size(12.dp),
-                                                    tint = MaterialTheme.colorScheme.primary
-                                                )
-                                                4 -> Icon(
-                                                    imageVector = Icons.Default.Android,
-                                                    contentDescription = "Android",
-                                                    modifier = Modifier.size(12.dp),
-                                                    tint = MaterialTheme.colorScheme.primary
-                                                )
-                                                5, 6 -> Icon(
-                                                    painter = painterResource(R.drawable.ic_window),
-                                                    contentDescription = "Windows",
-                                                    modifier = Modifier.size(12.dp),
-                                                    tint = MaterialTheme.colorScheme.primary
-                                                )
-                                                else -> Icon(
-                                                    imageVector = Icons.Default.Smartphone,
-                                                    contentDescription = "Mobile",
-                                                    modifier = Modifier.size(12.dp),
-                                                    tint = MaterialTheme.colorScheme.primary
-                                                )
-                                            }
+                                            Icon(
+                                                painter = painterResource(id = iconRes),
+                                                contentDescription = null,
+                                                modifier = Modifier.size(12.dp),
+                                                tint = MaterialTheme.colorScheme.primary
+                                            )
                                         }
                                     }
                                 } else {
@@ -517,6 +521,24 @@ private fun ProfileContent(
                                     } catch (_: Exception) {}
                                 }
                             )
+
+                            if (com.deliriousvoid.openvkmatcha.util.StringUtils.isCopyRawJsonEnabled(context)) {
+                                DropdownMenuItem(
+                                    text = { Text(matchaStringResource(R.string.action_copy_raw_json)) },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Default.Code,
+                                            contentDescription = null
+                                        )
+                                    },
+                                    onClick = {
+                                        showProfileMenu = false
+                                        val jsonText = profile.rawJson ?: "{ \"id\": ${profile.id}, \"name\": \"${profile.fullName}\" }"
+                                        clipboardManager.setText(androidx.compose.ui.text.AnnotatedString(jsonText))
+                                        android.widget.Toast.makeText(context, R.string.json_copied, android.widget.Toast.LENGTH_SHORT).show()
+                                    }
+                                )
+                            }
 
                             if (!isMe) {
                                 DropdownMenuItem(
@@ -655,14 +677,10 @@ private fun ProfileContent(
 
                     if (currentUserId != null && currentUserId != profile.id) {
                         if (profile.isGroup) {
-                            val (icon, tint) = if (profile.isMember) {
-                                Icons.Default.GroupRemove to MaterialTheme.colorScheme.error
-                            } else {
-                                Icons.Default.GroupAdd to MaterialTheme.colorScheme.primary
-                            }
-                            IconButton(onClick = onGroupAction) {
-                                Icon(icon, contentDescription = null, tint = tint)
-                            }
+                            GroupMembershipIcon(
+                                group = profile,
+                                onToggle = { onGroupAction() }
+                            )
                         } else {
                             val (icon, tint) = when (profile.friendStatus) {
                                 0, null -> Icons.Default.PersonAdd to MaterialTheme.colorScheme.primary
@@ -689,19 +707,82 @@ private fun ProfileContent(
                     }
                 }
             }
+            val isMe = currentUserId != null && profile.id == currentUserId
+            val canViewArchive = isMe || (profile.isGroup && profile.isAdmin)
             HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
-            Text(
-                text = matchaStringResource(R.string.profile_wall_title),
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.padding(16.dp),
-            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (isArchivedWall && canViewArchive) matchaStringResource(R.string.profile_wall_archive_title) else matchaStringResource(R.string.profile_wall_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                if (canViewArchive) {
+                    IconButton(
+                        onClick = { onToggleArchivedWall(!isArchivedWall) }
+                    ) {
+                        Icon(
+                            imageVector = if (isArchivedWall) Icons.AutoMirrored.Filled.Article else Icons.Default.Archive,
+                            contentDescription = matchaStringResource(if (isArchivedWall) R.string.profile_wall_title else R.string.profile_wall_archive),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
+
+        val isMe = currentUserId != null && profile.id == currentUserId
+        val canViewArchive = isMe || (profile.isGroup && profile.isAdmin)
+        if (wallPosts.isEmpty() && !isLoadingMore) {
+            item {
+                val isClosedAndNoAccess = profile.isClosed && !profile.canAccessClosed
+                val emptyText = when {
+                    isArchivedWall && canViewArchive -> matchaStringResource(R.string.archive_empty)
+                    isClosedAndNoAccess -> {
+                        if (profile.isGroup) {
+                            matchaStringResource(R.string.profile_closed_group)
+                        } else {
+                            matchaStringResource(R.string.profile_closed_user)
+                        }
+                    }
+                    else -> matchaStringResource(R.string.list_empty)
+                }
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(32.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    if (isClosedAndNoAccess && !isArchivedWall) {
+                        Icon(
+                            imageVector = Icons.Default.Lock,
+                            contentDescription = null,
+                            modifier = Modifier.size(48.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                        )
+                        Spacer(modifier = Modifier.height(12.dp))
+                    }
+                    Text(
+                        text = emptyText,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
+                    )
+                }
+            }
         }
 
         items(wallPosts, key = { "${it.ownerId}_${it.id}" }) { post ->
             PostCard(
                 post = post,
                 onLikeClick = { onLikeClick(post) },
+                onLikeLongClick = { onLikeLongClick?.invoke(post) },
                 onCommentClick = onOpenComments,
                 onRepostClick = { onRepostClick(post) },
                 onAuthorClick = onOpenProfile,
@@ -727,6 +808,8 @@ private fun ProfileContent(
                 onDeleteClick = { onDeleteClick(it) },
                 onPinClick = { onPinClick(it) },
                 onUnpinClick = { onUnpinClick(it) },
+                onArchiveClick = { onArchiveClick(it) },
+                onUnarchiveClick = { onUnarchiveClick(it) },
                 onReportClick = { onReportPost(it) },
                 onPollVote = onPollVote,
                 onGeoClick = onGeoClick,

@@ -1,5 +1,6 @@
 package com.deliriousvoid.openvkmatcha.ui.screens.settings
 
+import android.widget.Toast
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -7,6 +8,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -21,6 +23,7 @@ import coil.request.ImageRequest
 import com.deliriousvoid.openvkmatcha.BuildConfig
 import com.deliriousvoid.openvkmatcha.R
 import com.deliriousvoid.openvkmatcha.ui.components.ParsedText
+import com.deliriousvoid.openvkmatcha.ui.components.SettingsSwitchItem
 import com.deliriousvoid.openvkmatcha.ui.navigation.Routes
 import com.deliriousvoid.openvkmatcha.ui.util.matchaStringResource
 import com.deliriousvoid.openvkmatcha.ui.viewmodel.SettingsViewModel
@@ -37,6 +40,16 @@ fun MatchaSettingsScreen(
     val updateAvailable by viewModel.updateAvailable.collectAsState()
     val autoCheckUpdates by viewModel.autoCheckUpdates.collectAsState()
     val ignorePrereleases by viewModel.ignorePrereleases.collectAsState()
+
+    val context = LocalContext.current
+
+    LaunchedEffect(Unit) {
+        var currentToast: Toast? = null
+        viewModel.developerHint.collect { message ->
+            currentToast?.cancel()
+            currentToast = Toast.makeText(context, message, Toast.LENGTH_SHORT).apply { show() }
+        }
+    }
 
     val titleLabel = matchaStringResource(R.string.settings_category_matcha)
     DisposableEffect(Unit) {
@@ -60,7 +73,7 @@ fun MatchaSettingsScreen(
         
         Image(
             painter = rememberAsyncImagePainter(
-                model = ImageRequest.Builder(LocalContext.current)
+                model = ImageRequest.Builder(context)
                     .data(R.mipmap.matcha)
                     .build()
             ),
@@ -130,7 +143,7 @@ fun MatchaSettingsScreen(
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
                     Text(
-                        text = "Что нового:",
+                        text = matchaStringResource(R.string.update_dialog_whats_new),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold
                     )
@@ -146,34 +159,16 @@ fun MatchaSettingsScreen(
         
         Spacer(modifier = Modifier.height(32.dp))
         
-        SettingsSwitchRow(
-            label = matchaStringResource(R.string.settings_matcha_auto_check),
+        SettingsSwitchItem(
+            title = matchaStringResource(R.string.settings_matcha_auto_check),
             checked = autoCheckUpdates,
             onCheckedChange = { viewModel.setAutoCheckUpdates(it) }
         )
         
-        SettingsSwitchRow(
-            label = matchaStringResource(R.string.settings_matcha_ignore_prereleases),
+        SettingsSwitchItem(
+            title = matchaStringResource(R.string.settings_matcha_ignore_prereleases),
             checked = ignorePrereleases,
             onCheckedChange = { viewModel.setIgnorePrereleases(it) }
         )
-    }
-}
-
-@Composable
-private fun SettingsSwitchRow(
-    label: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        Text(text = label, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
 }

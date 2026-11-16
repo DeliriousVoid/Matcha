@@ -3,23 +3,21 @@ package com.deliriousvoid.openvkmatcha.ui.screens.explore
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.automirrored.filled.StickyNote2
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -29,13 +27,22 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.deliriousvoid.openvkmatcha.R
+import com.deliriousvoid.openvkmatcha.ui.components.EmptyState
+import com.deliriousvoid.openvkmatcha.ui.components.ThemedPopupBackground
 import com.deliriousvoid.openvkmatcha.ui.util.matchaStringResource
+import com.deliriousvoid.openvkmatcha.ui.util.getAgeWord
 import com.deliriousvoid.openvkmatcha.ui.theme.LocalExtraColors
 import com.deliriousvoid.openvkmatcha.ui.viewmodel.ExploreViewModel
+import com.deliriousvoid.openvkmatcha.ui.viewmodel.FriendBirthday
 
 data class ExploreFeature(
     val title: String,
@@ -44,16 +51,27 @@ data class ExploreFeature(
     val color: Color = Color.Transparent
 )
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ExploreScreen(
     viewModel: ExploreViewModel,
     onOpenFeature: (String) -> Unit,
     onOpenWebView: (String, String) -> Unit,
-    onOpenProfile: (Int) -> Unit
+    onOpenProfile: (Int) -> Unit,
+    onSendGift: (Int) -> Unit = {}
 ) {
     val state by viewModel.uiState.collectAsState()
     val greeting = viewModel.getGreeting()
     val baseUrl = com.deliriousvoid.openvkmatcha.OpenVKMatchaApp.instance.api.baseUrl
+    var showFullBirthdaysBottomSheet by remember { mutableStateOf(false) }
+
+    val openBirthdaysTrigger by com.deliriousvoid.openvkmatcha.util.AppEvents.openBirthdaysTrigger.collectAsState()
+    LaunchedEffect(openBirthdaysTrigger) {
+        if (openBirthdaysTrigger) {
+            showFullBirthdaysBottomSheet = true
+            com.deliriousvoid.openvkmatcha.util.AppEvents.consumeOpenBirthdaysTrigger()
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -158,7 +176,311 @@ fun ExploreScreen(
             onTransfer = { onOpenFeature("transfer") }
         )
         
-        Spacer(modifier = Modifier.height(16.dp))
+        Spacer(modifier = Modifier.height(24.dp))
+
+        // Birthdays Section (Under Wallet)
+        if (state.birthdays.isNotEmpty()) {
+            BirthdaysSection(
+                birthdays = state.birthdays,
+                onOpenProfile = onOpenProfile,
+                onSendGift = onSendGift,
+                onShowAll = { showFullBirthdaysBottomSheet = true }
+            )
+            Spacer(modifier = Modifier.height(16.dp))
+        }
+    }
+
+    if (showFullBirthdaysBottomSheet) {
+        FullBirthdaysBottomSheet(
+            birthdays = state.birthdays,
+            onDismiss = { showFullBirthdaysBottomSheet = false },
+            onOpenProfile = onOpenProfile,
+            onSendGift = onSendGift
+        )
+    }
+}
+
+@Composable
+fun BirthdaysSection(
+    birthdays: List<FriendBirthday>,
+    onOpenProfile: (Int) -> Unit,
+    onSendGift: (Int) -> Unit,
+    onShowAll: () -> Unit
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Default.Cake,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(24.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = matchaStringResource(R.string.explore_birthdays_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+
+            IconButton(onClick = onShowAll) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                    contentDescription = matchaStringResource(R.string.explore_birthdays_show_all),
+                    tint = MaterialTheme.colorScheme.primary
+                )
+            }
+        }
+
+        LazyRow(
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            items(birthdays, key = { it.user.id }) { item ->
+                BirthdayItemCard(
+                    item = item,
+                    onOpenProfile = onOpenProfile,
+                    onSendGift = onSendGift
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun BirthdayItemCard(
+    item: FriendBirthday,
+    onOpenProfile: (Int) -> Unit,
+    onSendGift: (Int) -> Unit
+) {
+    Card(
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
+        ),
+        modifier = Modifier.width(120.dp)
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier
+                .padding(12.dp)
+                .fillMaxWidth()
+        ) {
+            // Avatar
+            AsyncImage(
+                model = item.user.photo200,
+                contentDescription = null,
+                modifier = Modifier
+                    .size(56.dp)
+                    .clip(CircleShape)
+                    .clickable { onOpenProfile(item.user.id) },
+                contentScale = ContentScale.Crop
+            )
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            // Name
+            Text(
+                text = "${item.user.firstName}\n${item.user.lastName}",
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold,
+                textAlign = TextAlign.Center,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                lineHeight = 16.sp,
+                modifier = Modifier
+                    .height(34.dp)
+                    .clickable { onOpenProfile(item.user.id) }
+            )
+
+            Spacer(modifier = Modifier.height(4.dp))
+
+            // Birthday
+            Text(
+                text = item.formattedDate,
+                style = MaterialTheme.typography.labelSmall,
+                color = if (item.daysUntil == 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                fontWeight = if (item.daysUntil == 0) FontWeight.Bold else FontWeight.Normal,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            // Gift Button
+            IconButton(
+                onClick = { onSendGift(item.user.id) },
+                modifier = Modifier.size(36.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.CardGiftcard,
+                    contentDescription = matchaStringResource(R.string.action_send_gift),
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun FullBirthdaysBottomSheet(
+    birthdays: List<FriendBirthday>,
+    onDismiss: () -> Unit,
+    onOpenProfile: (Int) -> Unit,
+    onSendGift: (Int) -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    val noParentScrollConnection = remember {
+        object : NestedScrollConnection {
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: NestedScrollSource
+            ): Offset {
+                return Offset(0f, available.y)
+            }
+
+            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+                return Velocity(0f, available.y)
+            }
+        }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        dragHandle = { BottomSheetDefaults.DragHandle() },
+        containerColor = Color.Transparent
+    ) {
+        ThemedPopupBackground {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .fillMaxHeight(0.85f)
+                    .windowInsetsPadding(WindowInsets.navigationBars)
+                    .padding(horizontal = 16.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Default.Cake,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(24.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = matchaStringResource(R.string.explore_birthdays_title),
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.Default.Close, contentDescription = null)
+                    }
+                }
+
+                if (birthdays.isEmpty()) {
+                    EmptyState(
+                        message = matchaStringResource(R.string.explore_birthdays_empty),
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .nestedScroll(noParentScrollConnection),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        contentPadding = PaddingValues(bottom = 24.dp)
+                    ) {
+                        items(birthdays, key = { it.user.id }) { item ->
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    AsyncImage(
+                                        model = item.user.photo200,
+                                        contentDescription = null,
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .clip(CircleShape)
+                                            .clickable {
+                                                onDismiss()
+                                                onOpenProfile(item.user.id)
+                                            },
+                                        contentScale = ContentScale.Crop
+                                    )
+                                    Spacer(modifier = Modifier.width(12.dp))
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clickable {
+                                                onDismiss()
+                                                onOpenProfile(item.user.id)
+                                            }
+                                    ) {
+                                        Text(
+                                            text = item.user.fullName,
+                                            style = MaterialTheme.typography.bodyLarge,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = if (item.ageNext != null) {
+                                                "${item.formattedDate} • ${item.ageNext} ${getAgeWord(item.ageNext)}"
+                                            } else {
+                                                item.formattedDate
+                                            },
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = if (item.daysUntil == 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            fontWeight = if (item.daysUntil == 0) FontWeight.Bold else FontWeight.Normal
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            onDismiss()
+                                            onSendGift(item.user.id)
+                                        },
+                                        modifier = Modifier.size(40.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.CardGiftcard,
+                                            contentDescription = matchaStringResource(R.string.action_send_gift),
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(24.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

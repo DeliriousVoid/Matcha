@@ -57,7 +57,10 @@ data class UserProfile(
     val blacklistedByMe: Boolean = false,
     val isIgnored: Boolean = false,
     val canPost: Boolean = true,
-    val groupType: String? = null // "group", "page", or "event"
+    val isClosed: Boolean = false,
+    val canAccessClosed: Boolean = true,
+    val groupType: String? = null, // "group", "page", or "event"
+    val rawJson: String? = null,
 ) {
     val fullName: String get() = if (nickname.isNullOrBlank()) "$firstName $lastName".trim() else "$firstName ($nickname) $lastName".trim()
 
@@ -164,6 +167,15 @@ data class GroupSettings(
     val website: String = ""
 )
 
+data class OvkSettings(
+    val avatarStyle: Int = 0,
+    val style: String = "ovk",
+    val showRating: Boolean = false,
+    val nsfwTolerance: Int = 1,
+    val postView: String = "old",
+    val mainPage: String = "my_page"
+)
+
 data class LastSeen(
     val platform: Int,
     val time: Long
@@ -183,6 +195,7 @@ data class Post(
     val likeCount: Int,
     val commentCount: Int,
     val repostCount: Int,
+    val viewsCount: Int = 0,
     val isLiked: Boolean,
     val isPinned: Boolean = false,
     val isNsfw: Boolean = false,
@@ -201,6 +214,9 @@ data class Post(
     val canEdit: Boolean = false,
     val canDelete: Boolean = false,
     val canPin: Boolean = false,
+    val isArchived: Boolean = false,
+    val canArchive: Boolean = false,
+    val rawJson: String? = null,
 )
 
 data class Poll(
@@ -299,6 +315,8 @@ data class Conversation(
     val lastMessageMediaUrl: String? = null,
     val lastMessageMediaType: String? = null,
     val lastMessagePrefix: String? = null,
+    val isPinned: Boolean = false,
+    val isArchived: Boolean = false,
 ) {
     val isLastMessageRead: Boolean get() = outRead >= lastMessageId
 }
@@ -342,6 +360,7 @@ data class ChatMessage(
     val date: Long,
     val isOutgoing: Boolean,
     val isRead: Boolean,
+    val isSending: Boolean = false,
     val isEdited: Boolean = false,
     val isPinned: Boolean = false,
     val isImportant: Boolean = false,
@@ -351,6 +370,8 @@ data class ChatMessage(
     val fwdMessages: List<ChatMessage> = emptyList(),
     val stickerId: Int? = null,
     val action: MessageAction? = null,
+    val rawJson: String? = null,
+    val conversationMessageId: Int? = null,
 )
 
 sealed interface MessageAttachment {
@@ -413,6 +434,14 @@ sealed interface MessageAttachment {
     data class Gift(
         val id: Int,
         val url: String,
+        val message: String? = null
+    ) : MessageAttachment
+
+    data class MoneyTransfer(
+        val id: Int = 0,
+        val amount: Int = 0,
+        val amountText: String? = null,
+        val currencyText: String? = null,
         val message: String? = null
     ) : MessageAttachment
 
@@ -544,8 +573,10 @@ data class Comment(
     val audios: List<AudioTrack> = emptyList(),
     val documents: List<Document> = emptyList(),
     val poll: Poll? = null,
+    val sticker: MessageAttachment.Sticker? = null,
     val replyToComment: Int? = null,
     val replyToUser: Int? = null,
+    val rawJson: String? = null,
 )
 
 data class CommentsResponse(
@@ -654,10 +685,12 @@ data class TopicComment(
     val audios: List<AudioTrack> = emptyList(),
     val documents: List<Document> = emptyList(),
     val poll: Poll? = null,
+    val sticker: MessageAttachment.Sticker? = null,
     val likeCount: Int = 0,
     val isLiked: Boolean = false,
     val replyToComment: Int? = null,
     val replyToUser: Int? = null,
+    val rawJson: String? = null,
 )
 
 data class TopicsResponse(
@@ -730,4 +763,11 @@ data class StickerItem(
     val packId: Int = 0,
     val url: String,
     val animationUrl: String? = null
+)
+
+data class LikersTarget(
+    val type: String,
+    val ownerId: Int,
+    val itemId: Int,
+    val count: Int = 0
 )

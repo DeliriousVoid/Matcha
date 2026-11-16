@@ -386,6 +386,26 @@ class EventsViewModel(
         }
     }
 
+    fun toggleEventMembership(event: UserProfile) {
+        viewModelScope.launch {
+            val result = if (event.isMember) {
+                repository.leaveGroup(event.id)
+            } else {
+                repository.joinGroup(event.id)
+            }
+            result.onSuccess {
+                val newIsMember = !event.isMember
+                _uiState.update { state ->
+                    state.copy(
+                        events = state.events.map {
+                            if (it.id == event.id) it.copy(isMember = newIsMember) else it
+                        }
+                    )
+                }
+            }
+        }
+    }
+
     companion object {
         fun factory(userId: Int): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
@@ -406,6 +426,8 @@ data class TransferUiState(
     val isLoading: Boolean = false,
     val isSearching: Boolean = false,
     val isSending: Boolean = false,
+    val balance: Int? = null,
+    val isLoadingBalance: Boolean = false,
     val error: String? = null,
     val success: Boolean = false
 )
@@ -418,13 +440,18 @@ class TransferViewModel(
     val uiState = _uiState.asStateFlow()
 
     init { 
-        loadFriends()
+        loadData()
         viewModelScope.launch {
             AppEvents.accountChanged.collect {
                 _uiState.update { TransferUiState(isLoading = true) }
-                loadFriends()
+                loadData()
             }
         }
+    }
+
+    fun loadData() {
+        loadFriends()
+        loadBalance()
     }
 
     fun loadFriends() {
@@ -434,6 +461,17 @@ class TransferViewModel(
                 _uiState.update { it.copy(friends = list, isLoading = false) }
             }.onFailure { e ->
                 _uiState.update { it.copy(isLoading = false, error = e.message) }
+            }
+        }
+    }
+
+    fun loadBalance() {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingBalance = true) }
+            profileRepository.getBalance().onSuccess { balance ->
+                _uiState.update { it.copy(balance = balance, isLoadingBalance = false) }
+            }.onFailure {
+                _uiState.update { it.copy(isLoadingBalance = false) }
             }
         }
     }
@@ -509,7 +547,11 @@ class TransferViewModel(
         viewModelScope.launch {
             _uiState.update { it.copy(isSending = true, error = null) }
             profileRepository.sendVotes(user.id, amount, message).onSuccess {
-                _uiState.update { it.copy(isSending = false, success = true) }
+                _uiState.update { currentState ->
+                    val currentBal = currentState.balance
+                    val newBalance = if (currentBal != null) (currentBal - amount).coerceAtLeast(0) else null
+                    currentState.copy(isSending = false, success = true, balance = newBalance)
+                }
             }.onFailure { e ->
                 _uiState.update { it.copy(isSending = false, error = e.message) }
             }

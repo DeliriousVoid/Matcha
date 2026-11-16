@@ -71,7 +71,10 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.media3.common.Player
+import com.deliriousvoid.openvkmatcha.data.model.PlaylistSource
 import com.deliriousvoid.openvkmatcha.ui.components.AccountQuickSwitchMenu
+import com.deliriousvoid.openvkmatcha.ui.components.NavTabQuickMenu
+import com.deliriousvoid.openvkmatcha.ui.components.NavTabQuickMenuItem
 import com.deliriousvoid.openvkmatcha.ui.components.FullPlayer
 import com.deliriousvoid.openvkmatcha.ui.components.MiniPlayer
 import com.deliriousvoid.openvkmatcha.ui.components.PipPlayerView
@@ -406,8 +409,9 @@ class MainActivity : ComponentActivity() {
                             }
                             val sharedTopBarAlpha by AppEvents.topBarAlpha.collectAsState()
                             val isTopBarTransparentShared by AppEvents.isTopBarTransparent.collectAsState()
+                            val topBarTranslationX by AppEvents.topBarTranslationX.collectAsState()
 
-                            val showOuterTopBar = (currentRoute != Routes.SPLASH) && (currentRoute != Routes.LOGIN) && !isTwoFactor && (currentRoute != Routes.GRAFFITI) && !isQr && !isCreatePost
+                            val showOuterTopBar = (currentRoute != Routes.SPLASH) && (currentRoute != Routes.LOGIN) && !isTwoFactor && (currentRoute != Routes.GRAFFITI) && !isQr && !isCreatePost && !isChat
 
                             LaunchedEffect(deepLinkRoute, currentRoute) {
                                 if ((deepLinkRoute != null) && (currentRoute != null) && (currentRoute != Routes.SPLASH)) {
@@ -483,6 +487,11 @@ class MainActivity : ComponentActivity() {
                             val accounts by accountsViewModel.accounts.collectAsState()
                             val currentAccountId by accountsViewModel.currentAccountId.collectAsState()
                             var showAccountPopup by remember { mutableStateOf(false) }
+                            var showHomePopup by remember { mutableStateOf(false) }
+                            var showMusicPopup by remember { mutableStateOf(false) }
+                            var showMessagesPopup by remember { mutableStateOf(false) }
+                            var showExplorePopup by remember { mutableStateOf(false) }
+                            val messagesViewModel: MessagesViewModel = viewModel(factory = MessagesViewModel.factory())
 
                             val isOfflineMode by settingsViewModel.offlineMode.collectAsState()
 
@@ -545,6 +554,7 @@ class MainActivity : ComponentActivity() {
                             val hidePlayedTracks by settingsViewModel.hidePlayedTracks.collectAsState()
 
                             val musicState by musicViewModel.uiState.collectAsState()
+                            val feedState by feedViewModel.uiState.collectAsState()
 
                             var previousRoute by remember { mutableStateOf<String?>(null) }
                             var isSearchActive by rememberSaveable { mutableStateOf(false) }
@@ -604,10 +614,15 @@ class MainActivity : ComponentActivity() {
                                 snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
                                 topBar = {
                                     if (showOuterTopBar) {
-                                        if (topBarState?.customTopBar != null) {
-                                            topBarState?.customTopBar?.invoke()
-                                        } else {
-                                            CenterAlignedTopAppBar(
+                                        Box(
+                                            modifier = Modifier.graphicsLayer {
+                                                translationX = topBarTranslationX.coerceAtLeast(0f)
+                                            }
+                                        ) {
+                                            if (topBarState?.customTopBar != null) {
+                                                topBarState?.customTopBar?.invoke()
+                                            } else {
+                                                CenterAlignedTopAppBar(
                                                 title = {
                                                     val feedState by feedViewModel.uiState.collectAsState()
                                                     var showFeedMenu by remember { mutableStateOf(false) }
@@ -615,12 +630,7 @@ class MainActivity : ComponentActivity() {
 
                                                     if (topBarState?.customContent != null) {
                                                         topBarState?.customContent?.invoke()
-                                                    } else if (isChat && topBarState == null) {
-                                                        // Chat transition fallback to prevent jumping
-                                                        val title = navBackStackEntry?.arguments?.getString("title") ?: matchaStringResource(R.string.title_chat)
-                                                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                                            Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 1, modifier = Modifier.basicMarquee())
-                                                        }
+
                                                     } else if (topBarState?.isSearchActive == true || (isSearchActive && ((isMainScreen && selectedTab == MainTab.Music) || isFriends || isGroups)) || isSearch || isMusicSearch) {
                                                         val placeholderText = when {
                                                             isSearch || isMusicSearch -> matchaStringResource(R.string.search_placeholder_category, globalSearchCategory.title.lowercase())
@@ -673,6 +683,19 @@ class MainActivity : ComponentActivity() {
                                                                         }
                                                                     }
                                                                     ""
+                                                                } else if (selectedTab == MainTab.Messages) {
+                                                                    Row(
+                                                                        verticalAlignment = Alignment.CenterVertically,
+                                                                        modifier = Modifier.fillMaxWidth()
+                                                                    ) {
+                                                                        Text(
+                                                                            text = "Сообщения",
+                                                                            style = MaterialTheme.typography.titleLarge,
+                                                                            fontWeight = FontWeight.Bold,
+                                                                            maxLines = 1
+                                                                        )
+                                                                    }
+                                                                    ""
                                                                 } else selectedTab.title
                                                             }
                                                             isPlaylistDetails -> navBackStackEntry?.arguments?.getString("title") ?: matchaStringResource(R.string.title_playlist)
@@ -682,6 +705,7 @@ class MainActivity : ComponentActivity() {
                                                             currentRoute == Routes.SETTINGS_GENERAL -> matchaStringResource(R.string.title_settings_general)
                                                             currentRoute == Routes.SETTINGS_APPEARANCE -> matchaStringResource(R.string.title_settings_appearance)
                                                             currentRoute == Routes.SETTINGS_MUSIC -> matchaStringResource(R.string.title_settings_music)
+                                                            currentRoute == Routes.SETTINGS_CHATS -> matchaStringResource(R.string.title_settings_chats)
                                                             currentRoute == Routes.SETTINGS_DEVELOPER -> matchaStringResource(R.string.title_settings_developer)
                                                             currentRoute == Routes.SETTINGS_MATCHA -> matchaStringResource(R.string.settings_category_matcha)
                                                             currentRoute == Routes.SETTINGS_ABOUT_INSTANCE -> matchaStringResource(R.string.title_settings_about_instance)
@@ -704,6 +728,7 @@ class MainActivity : ComponentActivity() {
                                                                 matchaStringResource(R.string.title_music_user, name)
                                                             }
                                                             currentRoute == Routes.SETTINGS_IGNORED -> matchaStringResource(R.string.title_settings_ignored)
+                                                            currentRoute == Routes.ARCHIVE -> "Архив"
                                                             isFollowers -> {
                                                                 val name = navBackStackEntry?.arguments?.getString("name") ?: ""
                                                                 val isGroup = navBackStackEntry?.arguments?.getBoolean("isGroup") ?: false
@@ -896,6 +921,7 @@ class MainActivity : ComponentActivity() {
                                             )
                                         }
                                     }
+                                }
                                 },
                                 floatingActionButton = {
                                     if (isMainScreen && selectedTab == MainTab.Music && !isOfflineMode) {
@@ -916,7 +942,7 @@ class MainActivity : ComponentActivity() {
                                     }
                                 },
                                 bottomBar = {
-                                    val shouldShowNavBar = (isMainScreen || isSearch || isMusicSearch || isPlaylistDetails || isListenBrainzPlaylist || isProfile || isFriends || isGroups || isUserMusic || isGifts || isFollowers || isSendGift || isCreatePost || isVideos || isDocuments || isNotes || isEvents || isWebView || isTransfer || isTopics || isEditProfile || isEditGroup || isPhotoAlbums || isPhotos || isUpload) && !isQr && currentRoute != Routes.GRAFFITI && !isKeyboardVisible
+                                    val shouldShowNavBar = (isMainScreen || isSearch || isMusicSearch || isPlaylistDetails || isListenBrainzPlaylist || isProfile || isFriends || isGroups || isUserMusic || isGifts || isFollowers || isSendGift || isCreatePost || isVideos || isDocuments || isNotes || isEvents || isWebView || isTransfer || isTopics || isEditProfile || isEditGroup || isPhotoAlbums || isPhotos || isUpload) && !isQr && currentRoute != Routes.GRAFFITI && !isKeyboardVisible && !isChat
                                     val shouldShowPlayer = currentRoute != Routes.SPLASH && currentRoute != Routes.LOGIN && !isTwoFactor && currentRoute != Routes.SETTINGS && currentRoute?.startsWith("settings/") != true && currentRoute != Routes.NOTIFICATIONS && currentRoute?.startsWith("comments/") != true && currentRoute?.startsWith("topic_comments/") != true && currentRoute?.startsWith("note/") != true && !isEditProfile && !isEditGroup && !isPhotoAlbums && !isPhotos && !isQr && currentRoute != Routes.GRAFFITI && !isChat && currentRoute?.startsWith("chat_info/") != true && currentTrack != null && !isKeyboardVisible
                                     
                                     Surface(color = MaterialTheme.colorScheme.surface, tonalElevation = 0.dp) {
@@ -948,6 +974,7 @@ class MainActivity : ComponentActivity() {
                                                 NavigationBar(containerColor = Color.Transparent, tonalElevation = 0.dp) {
                                                     val navigationTabs by settingsViewModel.navigationTabs.collectAsState()
                                                     val navBarLabelsVisible by settingsViewModel.navBarLabelsVisible.collectAsState()
+                                                    val showNavBarNotifications by settingsViewModel.showNavBarNotifications.collectAsState()
                                                     val visibleTabs = if (isOfflineMode) listOf(MainTab.Music) else navigationTabs
                                                     val haptic = LocalHapticFeedback.current
                                                     val rowScope = this
@@ -979,7 +1006,7 @@ class MainActivity : ComponentActivity() {
                                                                 onClick = {},
                                                                 icon = {
                                                                     Box {
-                                                                        if (tab == MainTab.Messages && notificationsState.unreadMessagesCount > 0) {
+                                                                        if (tab == MainTab.Messages && notificationsState.unreadMessagesCount > 0 && showNavBarNotifications) {
                                                                             val unreadMessagesCount = notificationsState.unreadMessagesCount
                                                                             BadgedBox(
                                                                                 badge = {
@@ -1001,23 +1028,122 @@ class MainActivity : ComponentActivity() {
                                                                         } else {
                                                                             Icon(tab.icon(selected), tab.title)
                                                                         }
-                                                                        if (tab == MainTab.Profile) {
-                                                                            AccountQuickSwitchMenu(
-                                                                                expanded = showAccountPopup,
-                                                                                onDismissRequest = { showAccountPopup = false },
-                                                                                accounts = accounts,
-                                                                                currentAccountId = currentAccountId,
-                                                                                onSelectAccount = { account ->
-                                                                                    accountsViewModel.switchAccount(account.id) {
-                                                                                        navController.navigate(Routes.MAIN) {
-                                                                                            popUpTo(Routes.MAIN) { inclusive = true }
+                                                                        when (tab) {
+                                                                            MainTab.Profile -> {
+                                                                                AccountQuickSwitchMenu(
+                                                                                    expanded = showAccountPopup,
+                                                                                    onDismissRequest = { showAccountPopup = false },
+                                                                                    accounts = accounts,
+                                                                                    currentAccountId = currentAccountId,
+                                                                                    onSelectAccount = { account ->
+                                                                                        accountsViewModel.switchAccount(account.id) {
+                                                                                            navController.navigate(Routes.MAIN) {
+                                                                                                popUpTo(Routes.MAIN) { inclusive = true }
+                                                                                            }
                                                                                         }
+                                                                                    },
+                                                                                    onAddAccount = {
+                                                                                        navController.navigate(Routes.loginRoute(true))
                                                                                     }
-                                                                                },
-                                                                                onAddAccount = {
-                                                                                    navController.navigate(Routes.loginRoute(true))
-                                                                                }
-                                                                            )
+                                                                                )
+                                                                            }
+                                                                            MainTab.Home -> {
+                                                                                NavTabQuickMenu(
+                                                                                    expanded = showHomePopup,
+                                                                                    onDismissRequest = { showHomePopup = false },
+                                                                                    items = listOf(
+                                                                                        NavTabQuickMenuItem(
+                                                                                            title = matchaStringResource(R.string.feed_global),
+                                                                                            icon = Icons.Default.Public,
+                                                                                            isSelected = feedState.feedType == FeedType.GLOBAL,
+                                                                                            onClick = { feedViewModel.setFeedType(FeedType.GLOBAL) }
+                                                                                        ),
+                                                                                        NavTabQuickMenuItem(
+                                                                                            title = matchaStringResource(R.string.feed_subscriptions),
+                                                                                            icon = Icons.Default.People,
+                                                                                            isSelected = feedState.feedType == FeedType.SUBSCRIPTIONS,
+                                                                                            onClick = { feedViewModel.setFeedType(FeedType.SUBSCRIPTIONS) }
+                                                                                        )
+                                                                                    )
+                                                                                )
+                                                                            }
+                                                                            MainTab.Music -> {
+                                                                                NavTabQuickMenu(
+                                                                                    expanded = showMusicPopup,
+                                                                                    onDismissRequest = { showMusicPopup = false },
+                                                                                    items = listOf(
+                                                                                        NavTabQuickMenuItem(
+                                                                                            title = matchaStringResource(
+                                                                                                if (isPlaying) R.string.action_pause_music else R.string.action_play_music
+                                                                                            ),
+                                                                                            icon = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                                                                            onClick = {
+                                                                                                if (currentTrack != null) {
+                                                                                                    playerViewModel.playPause()
+                                                                                                } else {
+                                                                                                    if (musicState.tracks.isNotEmpty()) {
+                                                                                                        playerViewModel.play(
+                                                                                                            musicState.tracks,
+                                                                                                            0,
+                                                                                                            PlaylistSource.UserAudio(currentUserId ?: 0)
+                                                                                                        )
+                                                                                                    } else {
+                                                                                                        playerViewModel.playPause()
+                                                                                                    }
+                                                                                                }
+                                                                                            }
+                                                                                        ),
+                                                                                        NavTabQuickMenuItem(
+                                                                                            title = matchaStringResource(R.string.title_upload_audio),
+                                                                                            icon = Icons.Default.CloudUpload,
+                                                                                            onClick = {
+                                                                                                navController.navigate(Routes.UPLOAD_AUDIO)
+                                                                                            }
+                                                                                        )
+                                                                                    )
+                                                                                )
+                                                                            }
+                                                                            MainTab.Messages -> {
+                                                                                NavTabQuickMenu(
+                                                                                    expanded = showMessagesPopup,
+                                                                                    onDismissRequest = { showMessagesPopup = false },
+                                                                                    items = listOf(
+                                                                                        NavTabQuickMenuItem(
+                                                                                            title = matchaStringResource(R.string.action_mark_all_read),
+                                                                                            icon = Icons.Default.DoneAll,
+                                                                                            onClick = {
+                                                                                                messagesViewModel.markAllAsRead()
+                                                                                            }
+                                                                                        )
+                                                                                    )
+                                                                                )
+                                                                            }
+                                                                            MainTab.Explore -> {
+                                                                                NavTabQuickMenu(
+                                                                                    expanded = showExplorePopup,
+                                                                                    onDismissRequest = { showExplorePopup = false },
+                                                                                    items = listOf(
+                                                                                        NavTabQuickMenuItem(
+                                                                                            title = matchaStringResource(R.string.action_send_votes),
+                                                                                            icon = Icons.Default.Payments,
+                                                                                            onClick = {
+                                                                                                navController.navigate(Routes.TRANSFER)
+                                                                                            }
+                                                                                        ),
+                                                                                        NavTabQuickMenuItem(
+                                                                                            title = matchaStringResource(R.string.explore_birthdays_title),
+                                                                                            icon = Icons.Default.Cake,
+                                                                                            onClick = {
+                                                                                                if (selectedTab != MainTab.Explore) {
+                                                                                                    selectedTab = MainTab.Explore
+                                                                                                }
+                                                                                                AppEvents.triggerOpenBirthdays()
+                                                                                            }
+                                                                                        )
+                                                                                    )
+                                                                                )
+                                                                            }
+                                                                            else -> {}
                                                                         }
                                                                     }
                                                                 },
@@ -1039,13 +1165,40 @@ class MainActivity : ComponentActivity() {
                                                                         interactionSource = interactionSource,
                                                                         indication = ripple(color = MaterialTheme.colorScheme.primary, bounded = true),
                                                                         onClick = selectTabAction,
-                                                                        onLongClick = if (tab == MainTab.Profile) {
-                                                                            {
-                                                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                                                accountsViewModel.refreshAccounts()
-                                                                                showAccountPopup = true
+                                                                        onLongClick = when (tab) {
+                                                                            MainTab.Profile -> {
+                                                                                {
+                                                                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                                                    accountsViewModel.refreshAccounts()
+                                                                                    showAccountPopup = true
+                                                                                }
                                                                             }
-                                                                        } else null
+                                                                            MainTab.Home -> {
+                                                                                {
+                                                                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                                                    showHomePopup = true
+                                                                                }
+                                                                            }
+                                                                            MainTab.Music -> {
+                                                                                {
+                                                                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                                                    showMusicPopup = true
+                                                                                }
+                                                                            }
+                                                                            MainTab.Messages -> {
+                                                                                {
+                                                                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                                                    showMessagesPopup = true
+                                                                                }
+                                                                            }
+                                                                            MainTab.Explore -> {
+                                                                                {
+                                                                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                                                    showExplorePopup = true
+                                                                                }
+                                                                            }
+                                                                            else -> null
+                                                                        }
                                                                     )
                                                             )
                                                         }
@@ -1066,6 +1219,7 @@ class MainActivity : ComponentActivity() {
                                     ),
                                     musicViewModel = musicViewModel,
                                     feedViewModel = feedViewModel,
+                                    messagesViewModel = messagesViewModel,
                                     playerViewModel = playerViewModel,
                                     notificationsViewModel = notificationsViewModel,
                                     settingsViewModel = settingsViewModel,

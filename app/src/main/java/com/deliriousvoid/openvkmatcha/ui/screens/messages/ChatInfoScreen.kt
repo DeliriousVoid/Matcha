@@ -1,6 +1,7 @@
 package com.deliriousvoid.openvkmatcha.ui.screens.messages
 
 import android.content.Intent
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -13,12 +14,15 @@ import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -27,7 +31,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import com.deliriousvoid.openvkmatcha.ui.util.getPlatformIconRes
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
@@ -61,6 +67,32 @@ fun ChatInfoScreen(
     var viewerInitialIndex by remember { mutableIntStateOf(-1) }
     var selectedVideo by remember { mutableStateOf<com.deliriousvoid.openvkmatcha.data.model.Video?>(null) }
     val context = LocalContext.current
+
+    val sections = remember { ChatMaterialSection.entries }
+    val coroutineScope = rememberCoroutineScope()
+    val tabListState = rememberLazyListState()
+    val initialPageIndex = remember(state.selectedSection) {
+        sections.indexOf(state.selectedSection).coerceAtLeast(0)
+    }
+    val pagerState = rememberPagerState(
+        initialPage = initialPageIndex,
+        pageCount = { sections.size }
+    )
+
+    LaunchedEffect(pagerState.currentPage) {
+        val targetSection = sections[pagerState.currentPage]
+        if (state.selectedSection != targetSection) {
+            viewModel.selectSection(targetSection)
+        }
+        tabListState.animateScrollToItem(pagerState.currentPage)
+    }
+
+    LaunchedEffect(state.selectedSection) {
+        val targetPage = sections.indexOf(state.selectedSection)
+        if (targetPage >= 0 && pagerState.currentPage != targetPage) {
+            pagerState.animateScrollToPage(targetPage)
+        }
+    }
 
     val topTitle = if (peerId == 0) "Информация" else if (state.isUser) "Информация о пользователе" else "Информация о беседе"
 
@@ -174,18 +206,36 @@ fun ChatInfoScreen(
 
                 if (state.isUser) {
                     val userProf = state.userProfile
-                    val statusText = if (userProf?.online == true) {
-                        "В сети"
-                    } else if (userProf?.lastSeen != null) {
-                        com.deliriousvoid.openvkmatcha.ui.util.formatLastSeen(userProf.lastSeen, userProf.sex ?: 0)
-                    } else ""
+                    if (userProf?.online == true) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = "В сети",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            val iconRes = getPlatformIconRes(userProf.lastSeen?.platform, userProf.mobileOnline)
+                            if (iconRes != 0) {
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Icon(
+                                    painter = painterResource(id = iconRes),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(14.dp),
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                    } else {
+                        val statusText = if (userProf?.lastSeen != null) {
+                            com.deliriousvoid.openvkmatcha.ui.util.formatLastSeen(userProf.lastSeen, userProf.sex ?: 0)
+                        } else ""
 
-                    if (statusText.isNotBlank()) {
-                        Text(
-                            text = statusText,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = if (userProf?.online == true) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        if (statusText.isNotBlank()) {
+                            Text(
+                                text = statusText,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 } else {
                     Text(
@@ -208,10 +258,15 @@ fun ChatInfoScreen(
                         label = { Text(if (state.isMuted) "Без звука" else "Звук вкл.") },
                         leadingIcon = {
                             Icon(
-                                imageVector = if (state.isMuted) Icons.Default.VolumeOff else Icons.Default.VolumeUp,
+                                imageVector = if (state.isMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
                                 contentDescription = null
                             )
-                        }
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
                     )
 
                     if (state.isUser) {
@@ -219,14 +274,24 @@ fun ChatInfoScreen(
                             selected = false,
                             onClick = { onOpenProfile(peerId) },
                             label = { Text("Профиль") },
-                            leadingIcon = { Icon(Icons.Default.Person, contentDescription = null) }
+                            leadingIcon = { Icon(Icons.Default.Person, contentDescription = null) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
                         )
                     } else if (state.canAddMembers) {
                         FilterChip(
                             selected = false,
                             onClick = { showAddMembersDialog = true },
                             label = { Text("Добавить") },
-                            leadingIcon = { Icon(Icons.Default.PersonAdd, contentDescription = null) }
+                            leadingIcon = { Icon(Icons.Default.PersonAdd, contentDescription = null) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
                         )
                     }
                 }
@@ -236,17 +301,27 @@ fun ChatInfoScreen(
 
             // Section Tabs
             LazyRow(
+                state = tabListState,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                items(ChatMaterialSection.entries) { section ->
+                itemsIndexed(sections) { index, section ->
                     val sectionLabel = if (section == ChatMaterialSection.MEMBERS && state.isUser) "Подарки" else section.title
                     FilterChip(
-                        selected = state.selectedSection == section,
-                        onClick = { viewModel.selectSection(section) },
-                        label = { Text(sectionLabel) }
+                        selected = pagerState.currentPage == index,
+                        onClick = {
+                            coroutineScope.launch {
+                                pagerState.animateScrollToPage(index)
+                            }
+                        },
+                        label = { Text(sectionLabel) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
                     )
                 }
             }
@@ -255,9 +330,15 @@ fun ChatInfoScreen(
 
             HorizontalDivider()
 
-            // Content
-            Box(modifier = Modifier.weight(1f)) {
-                if (state.selectedSection == ChatMaterialSection.MEMBERS) {
+            // Content Pager
+            HorizontalPager(
+                state = pagerState,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+            ) { page ->
+                val section = sections[page]
+                if (section == ChatMaterialSection.MEMBERS) {
                     if (state.isUser) {
                         if (state.isLoadingGifts && state.userGifts.isEmpty()) {
                             LoadingBox(modifier = Modifier.fillMaxSize())
@@ -347,14 +428,14 @@ fun ChatInfoScreen(
                         }
                     }
                 } else {
-                    val sectionState = state.materials[state.selectedSection]
+                    val sectionState = state.materials[section]
                     if (sectionState?.isLoading == true && sectionState.items.isEmpty()) {
                         LoadingBox(modifier = Modifier.fillMaxSize())
                     } else if (sectionState == null || sectionState.items.isEmpty()) {
                         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             Text("Здесь пока нет материалов", color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                    } else if (state.selectedSection == ChatMaterialSection.PHOTOS || state.selectedSection == ChatMaterialSection.VIDEOS) {
+                    } else if (section == ChatMaterialSection.PHOTOS || section == ChatMaterialSection.VIDEOS) {
                         val gridState = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
                         val shouldLoadMoreGrid = remember(gridState, sectionState) {
                             derivedStateOf {
@@ -367,7 +448,7 @@ fun ChatInfoScreen(
 
                         LaunchedEffect(shouldLoadMoreGrid.value) {
                             if (shouldLoadMoreGrid.value) {
-                                viewModel.loadMaterials(state.selectedSection, refresh = false)
+                                viewModel.loadMaterials(section, refresh = false)
                             }
                         }
 
@@ -381,7 +462,7 @@ fun ChatInfoScreen(
                         ) {
                             itemsIndexed(sectionState.items, key = { index, item -> "${item.id}_$index" }) { _, item ->
                                 MaterialTile(item = item, onClick = {
-                                    if (state.selectedSection == ChatMaterialSection.PHOTOS) {
+                                    if (section == ChatMaterialSection.PHOTOS) {
                                         val photoItems = sectionState.items.filter { !it.photoUrl.isNullOrBlank() }
                                         val photoUrls = photoItems.mapNotNull { it.photoUrl }
                                         val index = photoItems.indexOf(item).coerceAtLeast(0)
@@ -389,7 +470,7 @@ fun ChatInfoScreen(
                                             viewerImages = photoUrls
                                             viewerInitialIndex = index
                                         }
-                                    } else if (state.selectedSection == ChatMaterialSection.VIDEOS) {
+                                    } else {
                                         if (item.video != null) {
                                             selectedVideo = item.video
                                         } else if (!item.videoUrl.isNullOrBlank()) {
@@ -430,7 +511,7 @@ fun ChatInfoScreen(
 
                         LaunchedEffect(shouldLoadMoreList.value) {
                             if (shouldLoadMoreList.value) {
-                                viewModel.loadMaterials(state.selectedSection, refresh = false)
+                                viewModel.loadMaterials(section, refresh = false)
                             }
                         }
 
@@ -439,7 +520,7 @@ fun ChatInfoScreen(
                             modifier = Modifier.fillMaxSize()
                         ) {
                             itemsIndexed(sectionState.items, key = { index, item -> "${item.id}_$index" }) { _, item ->
-                                if (state.selectedSection == ChatMaterialSection.DOCUMENTS && item.document != null) {
+                                if (section == ChatMaterialSection.DOCUMENTS && item.document != null) {
                                     val isGif = item.document.ext.lowercase() == "gif" || item.document.type == 3 || !item.document.previewGifUrl.isNullOrBlank()
                                     com.deliriousvoid.openvkmatcha.ui.components.DocumentItem(
                                         document = item.document,
@@ -476,7 +557,7 @@ fun ChatInfoScreen(
                                     )
                                 } else {
                                     MaterialRow(item = item, onClick = {
-                                        if (state.selectedSection == ChatMaterialSection.AUDIO) {
+                                        if (section == ChatMaterialSection.AUDIO) {
                                             val tracks = sectionState.items.mapNotNull { it.audioTrack }
                                             val clickedIndex = if (item.audioTrack != null) tracks.indexOf(item.audioTrack).coerceAtLeast(0) else 0
                                             if (tracks.isNotEmpty()) {
@@ -689,20 +770,38 @@ private fun MemberRow(
                 }
             }
 
-            val statusText = if (member.user.online) {
-                "В сети"
-            } else if (member.user.lastSeen != null) {
-                com.deliriousvoid.openvkmatcha.ui.util.formatLastSeen(member.user.lastSeen, member.user.sex ?: 0)
-            } else null
+            if (member.user.online) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = "В сети",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    val iconRes = getPlatformIconRes(member.user.lastSeen?.platform, member.user.mobileOnline)
+                    if (iconRes != 0) {
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Icon(
+                            painter = painterResource(id = iconRes),
+                            contentDescription = null,
+                            modifier = Modifier.size(12.dp),
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+            } else {
+                val statusText = if (member.user.lastSeen != null) {
+                    com.deliriousvoid.openvkmatcha.ui.util.formatLastSeen(member.user.lastSeen, member.user.sex ?: 0)
+                } else null
 
-            if (!statusText.isNullOrBlank()) {
-                Text(
-                    text = statusText,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (member.user.online) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                if (!statusText.isNullOrBlank()) {
+                    Text(
+                        text = statusText,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
 

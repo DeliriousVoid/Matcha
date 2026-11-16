@@ -18,6 +18,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
@@ -28,6 +29,7 @@ import com.deliriousvoid.openvkmatcha.ui.navigation.Routes
 import com.deliriousvoid.openvkmatcha.ui.components.UserListItem
 import com.deliriousvoid.openvkmatcha.ui.components.FriendshipStatusIcon
 import com.deliriousvoid.openvkmatcha.ui.viewmodel.TransferViewModel
+import com.deliriousvoid.openvkmatcha.util.StringUtils
 
 import androidx.compose.runtime.DisposableEffect
 import com.deliriousvoid.openvkmatcha.util.AppEvents
@@ -89,6 +91,18 @@ fun TransferScreen(
 @Composable
 private fun UserSelectionContent(viewModel: TransferViewModel, state: com.deliriousvoid.openvkmatcha.ui.viewmodel.TransferUiState) {
     Column(modifier = Modifier.fillMaxSize()) {
+        if (state.balance != null) {
+            Text(
+                text = matchaStringResource(R.string.current_balance_format, StringUtils.getPollVotesString(state.balance)),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp),
+                textAlign = TextAlign.Center
+            )
+        }
+
         OutlinedTextField(
             value = state.searchQuery,
             onValueChange = { viewModel.updateSearchQuery(it) },
@@ -153,7 +167,16 @@ private fun TransferDetailsContent(viewModel: TransferViewModel, state: com.deli
         Text(text = "${user.firstName} ${user.lastName}", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
         Text(text = user.screenName.ifBlank { matchaStringResource(R.string.id_label, user.id) }, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         
-        Spacer(modifier = Modifier.height(32.dp))
+        if (state.balance != null) {
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = matchaStringResource(R.string.current_balance_format, StringUtils.getPollVotesString(state.balance)),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+
+        Spacer(modifier = Modifier.height(24.dp))
         
         OutlinedTextField(
             value = amount,

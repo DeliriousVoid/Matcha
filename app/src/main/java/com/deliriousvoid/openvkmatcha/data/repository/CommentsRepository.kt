@@ -19,19 +19,37 @@ class CommentsRepository(private val api: OpenVKApi) {
         )
     ).map { JsonParsers.parseComments(it) }
 
-    suspend fun createComment(ownerId: Int, postId: Int, text: String, attachments: String? = null, fromGroup: Boolean = false, replyToComment: Int? = null) = api.callMethod(
-        "wall.createComment",
-        mutableMapOf(
-            "owner_id" to ownerId.toString(),
-            "post_id" to postId.toString(),
-            "message" to text
-        ).apply {
-            if (!attachments.isNullOrBlank()) put("attachments", attachments)
-            put("from_group", if (fromGroup) "1" else "0")
-            if (replyToComment != null) put("reply_to_comment", replyToComment.toString())
-        },
-        isPost = true
-    )
+    suspend fun createComment(
+        ownerId: Int,
+        postId: Int,
+        text: String,
+        attachments: String? = null,
+        fromGroup: Boolean = false,
+        replyToComment: Int? = null,
+        stickerId: Int? = null
+    ): Result<org.json.JSONObject> {
+        val finalAttachments = if (stickerId != null) {
+            val stickerAtt = "sticker$stickerId"
+            if (attachments.isNullOrBlank()) stickerAtt else "$attachments,$stickerAtt"
+        } else {
+            attachments
+        }
+
+        return api.callMethod(
+            "wall.createComment",
+            mutableMapOf(
+                "owner_id" to ownerId.toString(),
+                "post_id" to postId.toString(),
+                "message" to text
+            ).apply {
+                if (!finalAttachments.isNullOrBlank()) put("attachments", finalAttachments)
+                if (stickerId != null) put("sticker_id", stickerId.toString())
+                put("from_group", if (fromGroup) "1" else "0")
+                if (replyToComment != null) put("reply_to_comment", replyToComment.toString())
+            },
+            isPost = true
+        )
+    }
 
     suspend fun toggleLike(comment: Comment) = api.callMethod(
         if (comment.isLiked) "likes.delete" else "likes.add",

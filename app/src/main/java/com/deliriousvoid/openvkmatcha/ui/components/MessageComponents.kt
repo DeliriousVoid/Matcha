@@ -1,15 +1,19 @@
 package com.deliriousvoid.openvkmatcha.ui.components
 
-import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.*
 import androidx.compose.animation.core.*
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.shape.CircleShape
@@ -27,6 +31,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -34,12 +39,16 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.deliriousvoid.openvkmatcha.ui.theme.LocalExtraColors
+import com.deliriousvoid.openvkmatcha.util.StringUtils
 import coil.compose.AsyncImage
 import com.deliriousvoid.openvkmatcha.R
 import com.deliriousvoid.openvkmatcha.data.model.*
 import com.deliriousvoid.openvkmatcha.ui.util.formatMessageTime
 import com.deliriousvoid.openvkmatcha.ui.util.formatTimeAgo
 import com.deliriousvoid.openvkmatcha.ui.util.matchaStringResource
+
+private enum class DeliveryStatus { SENDING, SENT, READ }
 
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 private fun handleProfileTarget(target: String, onAuthorClick: (Int) -> Unit, onProfileClick: (String) -> Unit) {
@@ -61,6 +70,7 @@ private fun handleProfileTarget(target: String, onAuthorClick: (Int) -> Unit, on
         }
     }
 }
+
 
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
@@ -92,8 +102,12 @@ fun MessageBubble(
     onMusicClick: (Int) -> Unit = {},
     onPlaylistClick: (Int, Int) -> Unit = { _, _ -> },
     onChatClick: (Int) -> Unit = {},
+    onJoinChatClick: ((String) -> Unit)? = null,
     onUrlClick: (String) -> Unit = {},
-    onSendGift: (Int) -> Unit = {}
+    onSendGift: (Int) -> Unit = {},
+    onOpenExplore: () -> Unit = {},
+    searchQuery: String = "",
+    parseMarkdown: Boolean = true
 ) {
     val isOut = message.isOutgoing
     val isGroup = message.peerId >= 2000000000
@@ -101,11 +115,24 @@ fun MessageBubble(
     val targetUserId = if (!isOut && message.fromId > 0) message.fromId else if (message.peerId in 1..1999999999) message.peerId else message.fromId
     val isGiftOnly = message.text.isBlank() && message.replyMessage == null && message.fwdMessages.isEmpty() && message.attachments.singleOrNull() is MessageAttachment.Gift
     val isStickerOnly = message.text.isBlank() && message.replyMessage == null && message.fwdMessages.isEmpty() && (message.attachments.singleOrNull() is MessageAttachment.Sticker || (message.attachments.isEmpty() && message.stickerId != null))
-    val isTransparentBubble = isGiftOnly || isStickerOnly
+    val isMoneyTransfer = message.attachments.any { it is MessageAttachment.MoneyTransfer }
+    val isTransparentBubble = isGiftOnly || isStickerOnly || isMoneyTransfer
 
     var showMenu by remember { mutableStateOf(false) }
+    val clipboardManager = androidx.compose.ui.platform.LocalClipboardManager.current
     LaunchedEffect(isSelectionMode) {
         if (isSelectionMode) showMenu = false
+    }
+
+    val flashProgress = remember { Animatable(0f) }
+    LaunchedEffect(isHighlighted) {
+        if (isHighlighted && !isSelectionMode) {
+            flashProgress.snapTo(0f)
+            flashProgress.animateTo(1f, animationSpec = tween(250))
+            flashProgress.animateTo(0f, animationSpec = tween(1200, easing = FastOutSlowInEasing))
+        } else {
+            flashProgress.snapTo(0f)
+        }
     }
 
     val dragOffsetState = remember(message.id) { mutableFloatStateOf(0f) }
@@ -119,6 +146,9 @@ fun MessageBubble(
     val maxSwipePx = with(density) { 96.dp.toPx() }
     val totalOffset = animatableOffset.value + dragOffsetState.floatValue
 
+    var isSwipingLeft by remember(message.id) { mutableStateOf(false) }
+    var accumulatedDrag by remember(message.id) { mutableFloatStateOf(0f) }
+
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -128,40 +158,57 @@ fun MessageBubble(
                         hasTriggeredHaptic = false
                         dragOffsetState.floatValue = 0f
                         scope.launch { animatableOffset.snapTo(0f) }
+                        isSwipingLeft = false
+                        accumulatedDrag = 0f
                     },
                     onDragEnd = {
-                        val finalOffset = dragOffsetState.floatValue
-                        if (kotlin.math.abs(finalOffset) >= thresholdPx) {
-                            onReplyClick(message)
-                        }
-                        scope.launch {
-                            animatableOffset.snapTo(dragOffsetState.floatValue)
-                            dragOffsetState.floatValue = 0f
-                            animatableOffset.animateTo(
-                                targetValue = 0f,
-                                animationSpec = spring(
-                                    dampingRatio = Spring.DampingRatioMediumBouncy,
-                                    stiffness = Spring.StiffnessLow
+                        if (isSwipingLeft) {
+                            val finalOffset = dragOffsetState.floatValue
+                            if (kotlin.math.abs(finalOffset) >= thresholdPx) {
+                                onReplyClick(message)
+                            }
+                            scope.launch {
+                                animatableOffset.snapTo(dragOffsetState.floatValue)
+                                dragOffsetState.floatValue = 0f
+                                animatableOffset.animateTo(
+                                    targetValue = 0f,
+                                    animationSpec = spring(
+                                        dampingRatio = Spring.DampingRatioMediumBouncy,
+                                        stiffness = Spring.StiffnessLow
+                                    )
                                 )
-                            )
+                            }
                         }
+                        isSwipingLeft = false
                     },
                     onDragCancel = {
-                        scope.launch {
-                            animatableOffset.snapTo(dragOffsetState.floatValue)
-                            dragOffsetState.floatValue = 0f
-                            animatableOffset.animateTo(0f)
+                        if (isSwipingLeft) {
+                            scope.launch {
+                                animatableOffset.snapTo(dragOffsetState.floatValue)
+                                dragOffsetState.floatValue = 0f
+                                animatableOffset.animateTo(0f)
+                            }
                         }
+                        isSwipingLeft = false
                     },
                     onHorizontalDrag = { change, dragAmount ->
-                        if (message.id > 0 && !message.isDeleted) {
-                            val newOffset = (dragOffsetState.floatValue + dragAmount).coerceIn(-maxSwipePx, 0f)
-                            if (newOffset != dragOffsetState.floatValue) {
-                                change.consume()
-                                dragOffsetState.floatValue = newOffset
-                                if (kotlin.math.abs(newOffset) >= thresholdPx && !hasTriggeredHaptic) {
-                                    haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
-                                    hasTriggeredHaptic = true
+                        if (!isSwipingLeft) {
+                            accumulatedDrag += dragAmount
+                            if (accumulatedDrag <= -8f) {
+                                isSwipingLeft = true
+                            }
+                        }
+
+                        if (isSwipingLeft) {
+                            if (message.id > 0 && !message.isDeleted) {
+                                val newOffset = (dragOffsetState.floatValue + dragAmount).coerceIn(-maxSwipePx, 0f)
+                                if (newOffset != dragOffsetState.floatValue) {
+                                    change.consume()
+                                    dragOffsetState.floatValue = newOffset
+                                    if (kotlin.math.abs(newOffset) >= thresholdPx && !hasTriggeredHaptic) {
+                                        haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                                        hasTriggeredHaptic = true
+                                    }
                                 }
                             }
                         }
@@ -219,8 +266,20 @@ fun MessageBubble(
             }
 
         Box {
+            val baseBubbleColor = if (isTransparentBubble) Color.Transparent else if (isOut) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant
+            val flashColor = if (isTransparentBubble) {
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+            } else {
+                MaterialTheme.colorScheme.tertiary.copy(alpha = 0.55f)
+            }
+            val bubbleColor = if (flashProgress.value > 0f) {
+                lerp(baseBubbleColor, flashColor, flashProgress.value)
+            } else {
+                baseBubbleColor
+            }
+
             Surface(
-                color = if (isTransparentBubble) Color.Transparent else if (isOut) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                color = bubbleColor,
                 shadowElevation = if (isTransparentBubble) 0.dp else 0.dp,
                 shape = RoundedCornerShape(
                     topStart = if (!isOut && isGroup && !showName) 4.dp else (if (!isOut && !isFirstInBlock) 4.dp else 16.dp),
@@ -229,6 +288,11 @@ fun MessageBubble(
                     bottomEnd = if (isOut) (if (!isLastInBlock) 4.dp else 4.dp) else 16.dp
                 ),
                 modifier = Modifier
+                    .graphicsLayer {
+                        val scale = 1f + 0.02f * flashProgress.value
+                        scaleX = scale
+                        scaleY = scale
+                    }
                     .widthIn(max = if (isTransparentBubble) 300.dp else 280.dp)
                     .combinedClickable(
                         onClick = {
@@ -241,7 +305,12 @@ fun MessageBubble(
                         onLongClick = { if (!message.isDeleted) onLongClick(message) }
                     )
             ) {
-                Column(modifier = Modifier.padding(if (isTransparentBubble) 0.dp else 9.dp)) {
+                Column(
+                    modifier = Modifier.padding(
+                        if (isTransparentBubble) PaddingValues(bottom = 6.dp, end = 2.dp)
+                        else PaddingValues(9.dp)
+                    )
+                ) {
                     if (!isOut && isGroup && author != null && showName) {
                         Text(
                             text = author.name,
@@ -275,6 +344,7 @@ fun MessageBubble(
                                 MessageAttachments(
                                     attachments = message.attachments,
                                     isOutgoingBubble = isOut,
+                                    parseMarkdown = parseMarkdown,
                                     onImageClick = onImageClick,
                                     onAudioClick = onAudioClick,
                                     onVideoClick = onVideoClick,
@@ -286,7 +356,8 @@ fun MessageBubble(
                                     onUrlClick = onUrlClick,
                                     onAuthorClick = onAuthorClick,
                                     onProfileClick = onProfileClick,
-                                    onSendGiftClick = { if (targetUserId > 0) onSendGift(targetUserId) }
+                                    onSendGiftClick = { if (targetUserId > 0) onSendGift(targetUserId) },
+                                    onOpenExplore = onOpenExplore
                                 )
                             }
 
@@ -303,6 +374,7 @@ fun MessageBubble(
                                     onMusicClick = onMusicClick,
                                     onPlaylistClick = onPlaylistClick,
                                     onChatClick = onChatClick,
+                                    onJoinChatClick = onJoinChatClick,
                                     onDefaultClick = {
                                         if (isSelectionMode) {
                                             onClick()
@@ -313,7 +385,9 @@ fun MessageBubble(
                                     onDefaultLongClick = { onLongClick(message) },
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = bubbleTextColor,
-                                    linkColor = bubbleLinkColor
+                                    linkColor = bubbleLinkColor,
+                                    highlightQuery = searchQuery,
+                                    parseMarkdown = parseMarkdown
                                 )
                             }
 
@@ -322,6 +396,8 @@ fun MessageBubble(
                                     fwdMessages = message.fwdMessages,
                                     isOutgoingBubble = isOut,
                                     authors = authors,
+                                    searchQuery = searchQuery,
+                                    parseMarkdown = parseMarkdown,
                                     onImageClick = onImageClick,
                                     onAudioClick = onAudioClick,
                                     onVideoClick = onVideoClick,
@@ -332,6 +408,7 @@ fun MessageBubble(
                                     onMusicClick = onMusicClick,
                                     onPlaylistClick = onPlaylistClick,
                                     onChatClick = onChatClick,
+                                    onJoinChatClick = onJoinChatClick,
                                     onUrlClick = onUrlClick
                                 )
                             }
@@ -339,8 +416,14 @@ fun MessageBubble(
                             val bubbleTextColor = if (isOut) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
                             val bubbleLinkColor = MaterialTheme.colorScheme.primary
 
+                            val fallbackText = if (message.isSending) {
+                                "[Отправка...]"
+                            } else {
+                                com.deliriousvoid.openvkmatcha.Constants.UNSUPPORTED_MESSAGE_TEXT
+                            }
+
                             ParsedText(
-                                text = com.deliriousvoid.openvkmatcha.Constants.UNSUPPORTED_MESSAGE_TEXT,
+                                text = fallbackText,
                                 onMentionClick = { onAuthorClick(it) },
                                 onProfileClick = { target -> handleProfileTarget(target, onAuthorClick, onProfileClick) },
                                 onUrlClick = onUrlClick,
@@ -358,7 +441,8 @@ fun MessageBubble(
                                 onDefaultLongClick = { onLongClick(message) },
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = bubbleTextColor,
-                                linkColor = bubbleLinkColor
+                                linkColor = bubbleLinkColor,
+                                parseMarkdown = parseMarkdown
                             )
                         }
                     }
@@ -385,19 +469,45 @@ fun MessageBubble(
                             )
                             if (isOut && !message.isDeleted) {
                                 Spacer(modifier = Modifier.width(4.dp))
-                                if (message.id < 0) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(12.dp),
-                                        strokeWidth = 1.5.dp,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                } else {
-                                    Icon(
-                                        imageVector = if (message.isRead) Icons.Default.DoneAll else Icons.Default.Done,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(12.dp)
-                                    )
+                                val deliveryStatus = when {
+                                    message.id < 0 || message.isSending -> DeliveryStatus.SENDING
+                                    message.isRead -> DeliveryStatus.READ
+                                    else -> DeliveryStatus.SENT
+                                }
+                                val statusColor = if (isTransparentBubble) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onPrimaryContainer
+                                AnimatedContent(
+                                    targetState = deliveryStatus,
+                                    transitionSpec = {
+                                        (fadeIn(tween(200)) + scaleIn(initialScale = 0.75f, animationSpec = tween(200))) togetherWith
+                                        (fadeOut(tween(150)) + scaleOut(targetScale = 0.75f, animationSpec = tween(150)))
+                                    },
+                                    label = "deliveryStatus"
+                                ) { status ->
+                                    when (status) {
+                                        DeliveryStatus.SENDING -> {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(12.dp),
+                                                strokeWidth = 1.5.dp,
+                                                color = statusColor
+                                            )
+                                        }
+                                        DeliveryStatus.SENT -> {
+                                            Icon(
+                                                imageVector = Icons.Default.Done,
+                                                contentDescription = null,
+                                                tint = statusColor,
+                                                modifier = Modifier.size(12.dp)
+                                            )
+                                        }
+                                        DeliveryStatus.READ -> {
+                                            Icon(
+                                                imageVector = Icons.Default.DoneAll,
+                                                contentDescription = null,
+                                                tint = statusColor,
+                                                modifier = Modifier.size(12.dp)
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -464,6 +574,24 @@ fun MessageBubble(
                         onCopyClick(message)
                     }
                 )
+                val localContext = androidx.compose.ui.platform.LocalContext.current
+                if (com.deliriousvoid.openvkmatcha.util.StringUtils.isCopyRawJsonEnabled(localContext)) {
+                    DropdownMenuItem(
+                        text = { Text(matchaStringResource(R.string.action_copy_raw_json)) },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Default.Code,
+                                contentDescription = null
+                            )
+                        },
+                        onClick = {
+                            showMenu = false
+                            val jsonText = message.rawJson ?: "{ \"id\": ${message.id}, \"text\": \"${message.text}\" }"
+                            clipboardManager.setText(androidx.compose.ui.text.AnnotatedString(jsonText))
+                            android.widget.Toast.makeText(localContext, R.string.json_copied, android.widget.Toast.LENGTH_SHORT).show()
+                        }
+                    )
+                }
                 DropdownMenuItem(
                     text = { Text(matchaStringResource(R.string.action_forward)) },
                     leadingIcon = {
@@ -538,22 +666,35 @@ fun ReplyPreview(
                 )
                 val previewText = when {
                     message.text.isNotBlank() -> message.text
+                    message.stickerId != null || message.attachments.any { it is MessageAttachment.Sticker } -> "[Стикер]"
                     message.attachments.isNotEmpty() -> {
                         val audio = message.attachments.filterIsInstance<MessageAttachment.Audio>().firstOrNull()
-                        if (audio != null) {
-                            val artist = audio.artist.trim()
-                            val title = audio.title.trim()
-                            when {
-                                artist.isNotBlank() && title.isNotBlank() -> "[♫ $artist - $title]"
-                                title.isNotBlank() -> "[♫ $title]"
-                                artist.isNotBlank() -> "[♫ $artist]"
-                                else -> "[♫ Аудиозапись]"
+                        val gift = message.attachments.filterIsInstance<MessageAttachment.Gift>().firstOrNull()
+                        val transfer = message.attachments.filterIsInstance<MessageAttachment.MoneyTransfer>().firstOrNull()
+                        val photo = message.attachments.filterIsInstance<MessageAttachment.Photo>().firstOrNull()
+                        val video = message.attachments.filterIsInstance<MessageAttachment.Video>().firstOrNull()
+                        val doc = message.attachments.filterIsInstance<MessageAttachment.Doc>().firstOrNull()
+                        when {
+                            audio != null -> {
+                                val artist = audio.artist.trim()
+                                val title = audio.title.trim()
+                                when {
+                                    artist.isNotBlank() && title.isNotBlank() -> "[♫ $artist - $title]"
+                                    title.isNotBlank() -> "[♫ $title]"
+                                    artist.isNotBlank() -> "[♫ $artist]"
+                                    else -> "[♫ Аудиозапись]"
+                                }
                             }
-                        } else {
-                            matchaStringResource(R.string.attachment)
+                            photo != null -> "[Фотография]"
+                            video != null -> "[Видеозапись]"
+                            doc != null -> "[Документ: ${doc.title}]"
+                            gift != null -> if (!gift.message.isNullOrBlank()) "[Подарок: ${gift.message}]" else "[Подарок]"
+                            transfer != null -> if (!transfer.message.isNullOrBlank()) "[Перевод: ${transfer.amount} голосов - ${transfer.message}]" else "[Перевод: ${transfer.amount} голосов]"
+                            else -> matchaStringResource(R.string.attachment)
                         }
                     }
                     message.fwdMessages.isNotEmpty() -> "[Пересланное сообщение]"
+                    message.replyMessage != null -> "[Ответ на сообщение]"
                     else -> com.deliriousvoid.openvkmatcha.Constants.UNSUPPORTED_MESSAGE_TEXT
                 }
                 Text(
@@ -583,6 +724,9 @@ fun ForwardedMessages(
     onMusicClick: (Int) -> Unit = {},
     onPlaylistClick: (Int, Int) -> Unit = { _, _ -> },
     onChatClick: (Int) -> Unit = {},
+    onJoinChatClick: ((String) -> Unit)? = null,
+    searchQuery: String = "",
+    parseMarkdown: Boolean = true,
     onUrlClick: (String) -> Unit = {}
 ) {
     val containerColor = if (isOutgoingBubble) MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.08f) else MaterialTheme.colorScheme.primary.copy(alpha = 0.06f)
@@ -652,9 +796,12 @@ fun ForwardedMessages(
                                 onMusicClick = onMusicClick,
                                 onPlaylistClick = onPlaylistClick,
                                 onChatClick = onChatClick,
+                                onJoinChatClick = onJoinChatClick,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = fwdTextColor,
                                 linkColor = accentColor,
+                                highlightQuery = searchQuery,
+                                parseMarkdown = parseMarkdown,
                                 modifier = Modifier.padding(top = 2.dp)
                             )
                         }
@@ -663,6 +810,7 @@ fun ForwardedMessages(
                             MessageAttachments(
                                 attachments = fwd.attachments,
                                 isOutgoingBubble = isOutgoingBubble,
+                                parseMarkdown = parseMarkdown,
                                 onImageClick = onImageClick,
                                 onAudioClick = onAudioClick,
                                 onVideoClick = onVideoClick,
@@ -682,6 +830,7 @@ fun ForwardedMessages(
                                 fwdMessages = fwd.fwdMessages,
                                 isOutgoingBubble = isOutgoingBubble,
                                 authors = authors,
+                                parseMarkdown = parseMarkdown,
                                 onImageClick = onImageClick,
                                 onAudioClick = onAudioClick,
                                 onVideoClick = onVideoClick,
@@ -692,6 +841,7 @@ fun ForwardedMessages(
                                 onMusicClick = onMusicClick,
                                 onPlaylistClick = onPlaylistClick,
                                 onChatClick = onChatClick,
+                                onJoinChatClick = onJoinChatClick,
                                 onUrlClick = onUrlClick
                             )
                         }
@@ -709,6 +859,7 @@ fun ForwardedMessages(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = fwdTextColor,
                                 linkColor = accentColor,
+                                parseMarkdown = parseMarkdown,
                                 modifier = Modifier.padding(top = 2.dp)
                             )
                         }
@@ -733,7 +884,8 @@ fun MessageWallPostCard(
     onChatClick: (Int) -> Unit = {},
     onUrlClick: (String) -> Unit = {},
     onAuthorClick: (Int) -> Unit = {},
-    onProfileClick: (String) -> Unit = {}
+    onProfileClick: (String) -> Unit = {},
+    parseMarkdown: Boolean = true
 ) {
     val containerColor = if (isOutgoingBubble) MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.08f) else MaterialTheme.colorScheme.primary.copy(alpha = 0.06f)
     val accentColor = MaterialTheme.colorScheme.primary
@@ -788,7 +940,8 @@ fun MessageWallPostCard(
                     maxLines = 4,
                     overflow = TextOverflow.Ellipsis,
                     color = wallTextColor,
-                    linkColor = accentColor
+                    linkColor = accentColor,
+                    parseMarkdown = parseMarkdown
                 )
             }
 
@@ -797,6 +950,7 @@ fun MessageWallPostCard(
                 MessageAttachments(
                     attachments = wall.attachments,
                     isOutgoingBubble = isOutgoingBubble,
+                    parseMarkdown = parseMarkdown,
                     onImageClick = onImageClick,
                     onAudioClick = onAudioClick,
                     onVideoClick = onVideoClick,
@@ -826,10 +980,13 @@ fun MessageAttachments(
     onMusicClick: (Int) -> Unit = {},
     onPlaylistClick: (Int, Int) -> Unit = { _, _ -> },
     onChatClick: (Int) -> Unit = {},
+    onJoinChatClick: ((String) -> Unit)? = null,
     onUrlClick: (String) -> Unit = {},
     onAuthorClick: (Int) -> Unit = {},
     onProfileClick: (String) -> Unit = {},
-    onSendGiftClick: () -> Unit = {}
+    onSendGiftClick: () -> Unit = {},
+    onOpenExplore: () -> Unit = {},
+    parseMarkdown: Boolean = true
 ) {
     val photos = attachments.filterIsInstance<MessageAttachment.Photo>()
     val gifDocs = attachments.filterIsInstance<MessageAttachment.Doc>().filter { 
@@ -942,10 +1099,17 @@ fun MessageAttachments(
                         onSendGiftClick = onSendGiftClick
                     )
                 }
+                is MessageAttachment.MoneyTransfer -> {
+                    ChatMoneyTransferAttachmentCard(
+                        transfer = attachment,
+                        onOpenExplore = onOpenExplore
+                    )
+                }
                 is MessageAttachment.Wall -> {
                     MessageWallPostCard(
                         wall = attachment,
                         isOutgoingBubble = isOutgoingBubble,
+                        parseMarkdown = parseMarkdown,
                         onWallPostClick = onWallPostClick,
                         onImageClick = onImageClick,
                         onAudioClick = onAudioClick,
@@ -959,25 +1123,118 @@ fun MessageAttachments(
                         onProfileClick = onProfileClick
                     )
                 }
-                else -> {
-                    val attTextColor = if (isOutgoingBubble) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
-                    val attLinkColor = MaterialTheme.colorScheme.primary
-
-                    ParsedText(
-                        text = com.deliriousvoid.openvkmatcha.Constants.UNSUPPORTED_MESSAGE_TEXT,
-                        onMentionClick = { onAuthorClick(it) },
-                        onProfileClick = { target -> handleProfileTarget(target, onAuthorClick, onProfileClick) },
+                is MessageAttachment.Link -> {
+                    MessageLinkAttachmentCard(
+                        link = attachment,
+                        isOutgoingBubble = isOutgoingBubble,
                         onUrlClick = onUrlClick,
+                        onJoinChatClick = onJoinChatClick,
+                        onAuthorClick = onAuthorClick,
+                        onProfileClick = onProfileClick,
                         onWallClick = onWallPostClick,
                         onMusicClick = onMusicClick,
-                        onPlaylistClick = onPlaylistClick,
-                        onChatClick = onChatClick,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = attTextColor,
-                        linkColor = attLinkColor
+                        onPlaylistClick = onPlaylistClick
                     )
                 }
+                else -> {}
             }
+        }
+    }
+}
+
+@Composable
+fun MessageLinkAttachmentCard(
+    link: MessageAttachment.Link,
+    isOutgoingBubble: Boolean,
+    onUrlClick: (String) -> Unit,
+    onJoinChatClick: ((String) -> Unit)? = null,
+    onAuthorClick: (Int) -> Unit = {},
+    onProfileClick: (String) -> Unit = {},
+    onWallClick: (Int, Int) -> Unit = { _, _ -> },
+    onMusicClick: (Int) -> Unit = {},
+    onPlaylistClick: (Int, Int) -> Unit = { _, _ -> }
+) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val containerColor = if (isOutgoingBubble) {
+        MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.12f)
+    } else {
+        MaterialTheme.colorScheme.primary.copy(alpha = 0.08f)
+    }
+
+    val contentColor = if (isOutgoingBubble) {
+        MaterialTheme.colorScheme.onPrimaryContainer
+    } else {
+        MaterialTheme.colorScheme.onSurface
+    }
+
+    Surface(
+        color = containerColor,
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable {
+                com.deliriousvoid.openvkmatcha.ui.util.LinkHandler.handleLink(
+                    context = context,
+                    url = link.url,
+                    onProfileClick = { target ->
+                        if (target is Int) onAuthorClick(target) else onProfileClick(target.toString())
+                    },
+                    onWallClick = onWallClick,
+                    onMusicClick = onMusicClick,
+                    onPlaylistClick = onPlaylistClick,
+                    onJoinChatClick = onJoinChatClick,
+                    onExternalClick = { onUrlClick(it) }
+                )
+            }
+    ) {
+        Column(modifier = Modifier.padding(10.dp)) {
+            if (!link.photoUrl.isNullOrBlank()) {
+                coil.compose.AsyncImage(
+                    model = link.photoUrl,
+                    contentDescription = null,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(140.dp)
+                        .clip(RoundedCornerShape(8.dp)),
+                    contentScale = ContentScale.Crop
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Default.Link,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                    tint = MaterialTheme.colorScheme.primary
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = link.title.ifBlank { link.url },
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = contentColor,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (!link.description.isNullOrBlank()) {
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = link.description,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = contentColor.copy(alpha = 0.8f),
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = link.url,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }
@@ -1003,22 +1260,35 @@ fun PinnedMessageBar(message: ChatMessage, onUnpin: () -> Unit, onClick: () -> U
                 )
                 val pinnedText = when {
                     message.text.isNotBlank() -> message.text
+                    message.stickerId != null || message.attachments.any { it is MessageAttachment.Sticker } -> "[Стикер]"
                     message.attachments.isNotEmpty() -> {
                         val audio = message.attachments.filterIsInstance<MessageAttachment.Audio>().firstOrNull()
-                        if (audio != null) {
-                            val artist = audio.artist.trim()
-                            val title = audio.title.trim()
-                            when {
-                                artist.isNotBlank() && title.isNotBlank() -> "[♫ $artist - $title]"
-                                title.isNotBlank() -> "[♫ $title]"
-                                artist.isNotBlank() -> "[♫ $artist]"
-                                else -> "[♫ Аудиозапись]"
+                        val gift = message.attachments.filterIsInstance<MessageAttachment.Gift>().firstOrNull()
+                        val transfer = message.attachments.filterIsInstance<MessageAttachment.MoneyTransfer>().firstOrNull()
+                        val photo = message.attachments.filterIsInstance<MessageAttachment.Photo>().firstOrNull()
+                        val video = message.attachments.filterIsInstance<MessageAttachment.Video>().firstOrNull()
+                        val doc = message.attachments.filterIsInstance<MessageAttachment.Doc>().firstOrNull()
+                        when {
+                            audio != null -> {
+                                val artist = audio.artist.trim()
+                                val title = audio.title.trim()
+                                when {
+                                    artist.isNotBlank() && title.isNotBlank() -> "[♫ $artist - $title]"
+                                    title.isNotBlank() -> "[♫ $title]"
+                                    artist.isNotBlank() -> "[♫ $artist]"
+                                    else -> "[♫ Аудиозапись]"
+                                }
                             }
-                        } else {
-                            matchaStringResource(R.string.attachment)
+                            photo != null -> "[Фотография]"
+                            video != null -> "[Видеозапись]"
+                            doc != null -> "[Документ: ${doc.title}]"
+                            gift != null -> if (!gift.message.isNullOrBlank()) "[Подарок: ${gift.message}]" else "[Подарок]"
+                            transfer != null -> if (!transfer.message.isNullOrBlank()) "[Перевод: ${transfer.amount} голосов - ${transfer.message}]" else "[Перевод: ${transfer.amount} голосов]"
+                            else -> matchaStringResource(R.string.attachment)
                         }
                     }
                     message.fwdMessages.isNotEmpty() -> "[Пересланное сообщение]"
+                    message.replyMessage != null -> "[Ответ на сообщение]"
                     else -> com.deliriousvoid.openvkmatcha.Constants.UNSUPPORTED_MESSAGE_TEXT
                 }
                 Text(
@@ -1041,72 +1311,140 @@ fun TypingIndicator(
     color: Color = MaterialTheme.colorScheme.primary
 ) {
     val infiniteTransition = rememberInfiniteTransition(label = "TypingIndicator")
-    
-    val dot1Alpha by infiniteTransition.animateFloat(
-        initialValue = 0.4f,
-        targetValue = 1.0f,
-        animationSpec = infiniteRepeatable(
-            animation = keyframes {
-                durationMillis = 600
-                0.4f at 0
-                1.0f at 200
-                0.4f at 400
-            },
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "dot1"
-    )
-    
-    val dot2Alpha by infiniteTransition.animateFloat(
-        initialValue = 0.4f,
-        targetValue = 1.0f,
-        animationSpec = infiniteRepeatable(
-            animation = keyframes {
-                durationMillis = 600
-                delayMillis = 200
-                0.4f at 0
-                1.0f at 200
-                0.4f at 400
-            },
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "dot2"
-    )
-    
-    val dot3Alpha by infiniteTransition.animateFloat(
-        initialValue = 0.4f,
-        targetValue = 1.0f,
-        animationSpec = infiniteRepeatable(
-            animation = keyframes {
-                durationMillis = 600
-                delayMillis = 400
-                0.4f at 0
-                1.0f at 200
-                0.4f at 400
-            },
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "dot3"
-    )
 
     Row(
         modifier = modifier,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        DotIndicator(alpha = dot1Alpha, color = color)
-        DotIndicator(alpha = dot2Alpha, color = color)
-        DotIndicator(alpha = dot3Alpha, color = color)
+        repeat(3) { index ->
+            val animProgress by infiniteTransition.animateFloat(
+                initialValue = 0f,
+                targetValue = 1f,
+                animationSpec = infiniteRepeatable(
+                    animation = keyframes {
+                        durationMillis = 900
+                        0f at 0 using FastOutSlowInEasing
+                        1f at 300 using FastOutSlowInEasing
+                        0f at 600 using FastOutSlowInEasing
+                        0f at 900
+                    },
+                    repeatMode = RepeatMode.Restart,
+                    initialStartOffset = StartOffset(index * 160)
+                ),
+                label = "dot_$index"
+            )
+
+            val alpha = 0.35f + 0.65f * animProgress
+            val translationY = -2.5f * animProgress
+            val scale = 0.8f + 0.35f * animProgress
+
+            Box(
+                modifier = Modifier
+                    .size(4.dp)
+                    .graphicsLayer {
+                        this.alpha = alpha
+                        this.translationY = translationY.dp.toPx()
+                        this.scaleX = scale
+                        this.scaleY = scale
+                    }
+                    .background(color, shape = CircleShape)
+            )
+        }
     }
 }
 
 @Composable
-private fun DotIndicator(alpha: Float, color: Color) {
+fun TelegramAudioSlider(
+    value: Float,
+    onValueChange: (Float) -> Unit,
+    onValueChangeFinished: () -> Unit,
+    valueRange: ClosedFloatingPointRange<Float>,
+    modifier: Modifier = Modifier,
+    activeTrackColor: Color = MaterialTheme.colorScheme.primary,
+    inactiveTrackColor: Color = MaterialTheme.colorScheme.primary.copy(alpha = 0.3f),
+    thumbColor: Color = MaterialTheme.colorScheme.primary
+) {
+    val rangeStart = valueRange.start
+    val rangeEnd = valueRange.endInclusive
+    val rangeSpan = (rangeEnd - rangeStart).coerceAtLeast(1f)
+    val currentFraction = ((value - rangeStart) / rangeSpan).coerceIn(0f, 1f)
+
     Box(
-        modifier = Modifier
-            .size(4.dp)
-            .background(color.copy(alpha = alpha), shape = CircleShape)
-    )
+        modifier = modifier
+            .height(18.dp)
+            .fillMaxWidth()
+            .pointerInput(rangeStart, rangeEnd) {
+                detectTapGestures(
+                    onPress = { offset ->
+                        val newFraction = (offset.x / size.width).coerceIn(0f, 1f)
+                        val newValue = rangeStart + newFraction * rangeSpan
+                        onValueChange(newValue)
+                        tryAwaitRelease()
+                        onValueChangeFinished()
+                    }
+                )
+            }
+            .pointerInput(rangeStart, rangeEnd) {
+                detectHorizontalDragGestures(
+                    onDragStart = { offset ->
+                        val newFraction = (offset.x / size.width).coerceIn(0f, 1f)
+                        val newValue = rangeStart + newFraction * rangeSpan
+                        onValueChange(newValue)
+                    },
+                    onDragEnd = {
+                        onValueChangeFinished()
+                    },
+                    onDragCancel = {
+                        onValueChangeFinished()
+                    },
+                    onHorizontalDrag = { change, _ ->
+                        change.consume()
+                        val newFraction = (change.position.x / size.width).coerceIn(0f, 1f)
+                        val newValue = rangeStart + newFraction * rangeSpan
+                        onValueChange(newValue)
+                    }
+                )
+            }
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val width = size.width
+            val height = size.height
+            val centerY = height / 2f
+
+            val trackHeightPx = 2.5.dp.toPx()
+            val thumbRadiusPx = 5.dp.toPx()
+
+            val thumbX = (currentFraction * width).coerceIn(thumbRadiusPx, (width - thumbRadiusPx).coerceAtLeast(thumbRadiusPx))
+
+            // Inactive Track Line
+            drawLine(
+                color = inactiveTrackColor,
+                start = Offset(0f, centerY),
+                end = Offset(width, centerY),
+                strokeWidth = trackHeightPx,
+                cap = StrokeCap.Round
+            )
+
+            // Active Track Line
+            if (thumbX > 0f) {
+                drawLine(
+                    color = activeTrackColor,
+                    start = Offset(0f, centerY),
+                    end = Offset(thumbX, centerY),
+                    strokeWidth = trackHeightPx,
+                    cap = StrokeCap.Round
+                )
+            }
+
+            // Thumb Circle
+            drawCircle(
+                color = thumbColor,
+                radius = thumbRadiusPx,
+                center = Offset(thumbX, centerY)
+            )
+        }
+    }
 }
 
 @Composable
@@ -1119,8 +1457,13 @@ fun ChatAudioAttachmentCard(
     val playerManager = com.deliriousvoid.openvkmatcha.OpenVKMatchaApp.instance.playerManager
     val currentTrack by playerManager.currentTrack.collectAsState()
     val isPlaying by playerManager.isPlaying.collectAsState()
+    val currentPositionMs by playerManager.currentPosition.collectAsState()
+    val playerDurationMs by playerManager.duration.collectAsState()
 
-    val isCurrentTrack = (currentTrack?.id == attachment.id && currentTrack?.ownerId == attachment.ownerId) || (currentTrack?.url == attachment.url)
+    val isCurrentTrack = currentTrack != null && (
+        (attachment.id != 0 && currentTrack?.id == attachment.id && currentTrack?.ownerId == attachment.ownerId) ||
+        (!attachment.url.isNullOrBlank() && currentTrack?.url == attachment.url)
+    )
     val isThisPlaying = isCurrentTrack && isPlaying
 
     val durationText = remember(attachment.duration) {
@@ -1134,6 +1477,21 @@ fun ChatAudioAttachmentCard(
             playerManager.playPause()
         } else {
             onClick()
+        }
+    }
+
+    val primaryColor = if (isOutgoing) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.primary
+    val subTextColor = if (isOutgoing) MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.75f) else MaterialTheme.colorScheme.onSurfaceVariant
+
+    fun formatAudioTimeMs(ms: Long): String {
+        val totalSeconds = (ms / 1000).coerceAtLeast(0)
+        val hours = totalSeconds / 3600
+        val minutes = (totalSeconds % 3600) / 60
+        val seconds = totalSeconds % 60
+        return if (hours > 0) {
+            "%d:%02d:%02d".format(hours, minutes, seconds)
+        } else {
+            "%d:%02d".format(minutes, seconds)
         }
     }
 
@@ -1152,14 +1510,14 @@ fun ChatAudioAttachmentCard(
                 modifier = Modifier
                     .size(36.dp)
                     .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.15f))
+                    .background(primaryColor.copy(alpha = 0.15f))
                     .clickable { handlePlayPause() },
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = if (isThisPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
                     contentDescription = if (isThisPlaying) "Пауза" else "Воспроизвести",
-                    tint = MaterialTheme.colorScheme.primary,
+                    tint = primaryColor,
                     modifier = Modifier.size(20.dp)
                 )
             }
@@ -1175,22 +1533,55 @@ fun ChatAudioAttachmentCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Text(
-                    text = attachment.artist.ifBlank { "Неизвестный исполнитель" },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (isOutgoing) MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.75f) else MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+
+                if (isCurrentTrack) {
+                    val totalDurationMs = if (playerDurationMs > 0L) playerDurationMs else (attachment.duration * 1000L).coerceAtLeast(1000L)
+                    var sliderPosition by remember { mutableStateOf<Float?>(null) }
+                    val effectivePosition = (sliderPosition ?: currentPositionMs.toFloat()).coerceIn(0f, totalDurationMs.toFloat())
+
+                    TelegramAudioSlider(
+                        value = effectivePosition,
+                        onValueChange = { sliderPosition = it },
+                        onValueChangeFinished = {
+                            sliderPosition?.let { pos ->
+                                playerManager.seekTo(pos.toLong())
+                                sliderPosition = null
+                            }
+                        },
+                        valueRange = 0f..totalDurationMs.toFloat().coerceAtLeast(1f),
+                        activeTrackColor = primaryColor,
+                        inactiveTrackColor = primaryColor.copy(alpha = 0.3f),
+                        thumbColor = primaryColor
+                    )
+
+                    Text(
+                        text = "${formatAudioTimeMs(effectivePosition.toLong())} / ${formatAudioTimeMs(totalDurationMs)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = subTextColor
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .height(18.dp)
+                            .fillMaxWidth(),
+                        contentAlignment = Alignment.CenterStart
+                    ) {
+                        Text(
+                            text = attachment.artist.ifBlank { "Неизвестный исполнитель" },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = subTextColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    Text(
+                        text = durationText,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = subTextColor
+                    )
+                }
             }
-
-            Spacer(modifier = Modifier.width(8.dp))
-
-            Text(
-                text = durationText,
-                style = MaterialTheme.typography.labelSmall,
-                color = if (isOutgoing) MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.75f) else MaterialTheme.colorScheme.onSurfaceVariant
-            )
         }
     }
 }
@@ -1317,6 +1708,103 @@ fun ChatGiftAttachmentCard(
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.SemiBold
             )
+        }
+    }
+}
+
+@Composable
+fun ChatMoneyTransferAttachmentCard(
+    transfer: MessageAttachment.MoneyTransfer,
+    onOpenExplore: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.6f),
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = LocalExtraColors.current.wallet.copy(alpha = 0.2f),
+                modifier = Modifier.size(56.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Default.AccountBalanceWallet,
+                        contentDescription = null,
+                        tint = LocalExtraColors.current.wallet,
+                        modifier = Modifier.size(32.dp)
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            val titleText = if (transfer.amount > 0) {
+                "${transfer.amount} ${StringUtils.getGolosString(transfer.amount)}"
+            } else if (!transfer.amountText.isNullOrBlank()) {
+                transfer.amountText
+            } else {
+                matchaStringResource(R.string.transfer_votes)
+            }
+
+            Text(
+                text = titleText,
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+                textAlign = TextAlign.Center
+            )
+
+            fun isSystemHeader(t: String?): Boolean {
+                if (t.isNullOrBlank()) return false
+                val trim = t.trim()
+                return Regex(""".*(?:перев[её]л|переда|отправ)[аил]*\s+вам\s+\d+\s+голос.*""", RegexOption.IGNORE_CASE).matches(trim)
+            }
+
+            val cleanNote = transfer.message?.takeIf {
+                it.isNotBlank() &&
+                !isSystemHeader(it) &&
+                !it.equals(titleText, ignoreCase = true)
+            }
+
+            if (!cleanNote.isNullOrBlank()) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = cleanNote,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center
+                )
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            Button(
+                onClick = onOpenExplore,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary
+                ),
+                shape = RoundedCornerShape(20.dp),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.AccountBalanceWallet,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = matchaStringResource(R.string.my_balance),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
         }
     }
 }

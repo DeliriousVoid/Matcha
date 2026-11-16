@@ -27,6 +27,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.deliriousvoid.openvkmatcha.R
 import com.deliriousvoid.openvkmatcha.data.model.PlaylistSource
 import com.deliriousvoid.openvkmatcha.data.model.Post
+import com.deliriousvoid.openvkmatcha.data.model.LikersTarget
 import com.deliriousvoid.openvkmatcha.ui.components.DeleteConfirmationDialog
 import com.deliriousvoid.openvkmatcha.ui.components.EditPostDialog
 import com.deliriousvoid.openvkmatcha.ui.components.EmptyState
@@ -35,9 +36,11 @@ import com.deliriousvoid.openvkmatcha.ui.components.LoadingBox
 import com.deliriousvoid.openvkmatcha.ui.components.PostCard
 import com.deliriousvoid.openvkmatcha.ui.components.ReportDialog
 import com.deliriousvoid.openvkmatcha.ui.components.RepostBottomSheet
+import com.deliriousvoid.openvkmatcha.ui.components.LikersBottomSheet
 import com.deliriousvoid.openvkmatcha.ui.util.LinkHandler
 import com.deliriousvoid.openvkmatcha.ui.viewmodel.FeedViewModel
 import com.deliriousvoid.openvkmatcha.ui.viewmodel.MusicActionsViewModel
+import com.deliriousvoid.openvkmatcha.ui.viewmodel.NsfwVisibility
 import com.deliriousvoid.openvkmatcha.ui.viewmodel.PlayerViewModel
 import com.deliriousvoid.openvkmatcha.ui.viewmodel.RepostViewModel
 import com.deliriousvoid.openvkmatcha.ui.viewmodel.SettingsViewModel
@@ -71,6 +74,7 @@ fun HomeScreen(
     var editingPost by remember { mutableStateOf<Post?>(null) }
     var postToDelete by remember { mutableStateOf<Post?>(null) }
     var reportingPost by remember { mutableStateOf<Post?>(null) }
+    var likersTarget by remember { mutableStateOf<LikersTarget?>(null) }
 
     LaunchedEffect(state.posts) {
         val allAudios = state.posts.flatMap { it.audios }
@@ -120,14 +124,23 @@ fun HomeScreen(
                     }
                 }
 
+                val visiblePosts = remember(state.posts, nsfwVisibility) {
+                    if (nsfwVisibility == NsfwVisibility.HIDE) {
+                        state.posts.filter { !it.isNsfw }
+                    } else {
+                        state.posts
+                    }
+                }
+
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize()
                 ) {
-                    items(state.posts, key = { "${it.ownerId}_${it.id}" }) { post ->
+                    items(visiblePosts, key = { "${it.ownerId}_${it.id}" }) { post ->
                         PostCard(
                             post = post,
                             onLikeClick = { viewModel.toggleLike(post) },
+                            onLikeLongClick = { likersTarget = LikersTarget("post", post.ownerId, post.id, post.likeCount) },
                             onCommentClick = onOpenComments,
                             onRepostClick = { sharingPost = post },
                             onAuthorClick = onOpenProfile,
@@ -153,6 +166,8 @@ fun HomeScreen(
                             onDeleteClick = { postToDelete = it },
                             onPinClick = { viewModel.pinPost(it) },
                             onUnpinClick = { viewModel.unpinPost(it) },
+                            onArchiveClick = { viewModel.archivePost(it) },
+                            onUnarchiveClick = { viewModel.unarchivePost(it) },
                             onReportClick = { reportingPost = it },
                             onPollVote = { post, answerIds -> viewModel.votePoll(post, answerIds) },
                             onGeoClick = { LinkHandler.handleGeo(context, it) },
@@ -182,6 +197,14 @@ fun HomeScreen(
             post = post,
             onDismiss = { sharingPost = null },
             viewModel = repostViewModel
+        )
+    }
+
+    likersTarget?.let { target ->
+        LikersBottomSheet(
+            target = target,
+            onDismiss = { likersTarget = null },
+            onOpenProfile = onOpenProfile
         )
     }
 

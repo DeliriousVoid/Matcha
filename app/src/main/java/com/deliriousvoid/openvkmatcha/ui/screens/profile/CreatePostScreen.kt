@@ -18,6 +18,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -38,6 +39,14 @@ import com.deliriousvoid.openvkmatcha.ui.components.PendingAttachmentItem
 import com.deliriousvoid.openvkmatcha.ui.components.VideoPickerBottomSheet
 import com.deliriousvoid.openvkmatcha.ui.viewmodel.CreatePostViewModel
 
+private val POST_PLACEHOLDER_RES_IDS = listOf(
+    R.string.whats_new,
+    R.string.create_post_placeholder_diary,
+    R.string.create_post_placeholder_dad,
+    R.string.create_post_placeholder_beetle,
+    R.string.create_post_placeholder_matcha
+)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CreatePostScreen(
@@ -51,6 +60,9 @@ fun CreatePostScreen(
     viewModel: CreatePostViewModel = viewModel(factory = CreatePostViewModel.factory(ownerId))
 ) {
     val state by viewModel.uiState.collectAsState()
+    val randomPlaceholderResId = rememberSaveable {
+        POST_PLACEHOLDER_RES_IDS.random()
+    }
     var showMusicPicker by remember { mutableStateOf(false) }
     var showVideoPicker by remember { mutableStateOf(false) }
     var showDocsPicker by remember { mutableStateOf(false) }
@@ -139,7 +151,7 @@ fun CreatePostScreen(
                     .fillMaxWidth()
                     .weight(1f, fill = false)
                     .heightIn(min = 150.dp),
-                placeholder = { Text(matchaStringResource(R.string.whats_new)) },
+                placeholder = { Text(matchaStringResource(randomPlaceholderResId)) },
                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
                 colors = TextFieldDefaults.colors(
                     focusedContainerColor = Color.Transparent,

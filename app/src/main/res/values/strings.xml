@@ -43,6 +43,7 @@
     <string name="title_settings_general">Основные</string>
     <string name="title_settings_appearance">Внешний вид</string>
     <string name="title_settings_music">Музыка</string>
+    <string name="title_settings_chats">Чаты</string>
     <string name="title_settings_developer">Для разработчика</string>
     <string name="title_settings_about_instance">Об инстанции</string>
     <string name="title_upload_audio">Загрузка музыки</string>
@@ -90,6 +91,8 @@
     <string name="action_reply">Ответить</string>
     <string name="action_unpin">Открепить</string>
     <string name="action_pin">Закрепить</string>
+    <string name="action_archive">Архивировать</string>
+    <string name="action_unarchive">Разархивировать</string>
     <string name="action_edit">Изменить</string>
     <string name="action_delete">Удалить</string>
     <string name="action_report">Пожаловаться</string>
@@ -123,6 +126,10 @@
     <string name="friend_status_friends">В друзьях</string>
     <string name="action_leave_group">Выйти из группы</string>
     <string name="action_join_group">Вступить в группу</string>
+    <string name="action_attend_event">Пойду на мероприятие</string>
+    <string name="action_leave_event">Не пойду на мероприятие</string>
+    <string name="joining_chat">Присоединение к беседе…</string>
+    <string name="join_chat_error">Не удалось вступить в беседу</string>
     <string name="title_music_picker">Выбор музыки</string>
     <string name="track_count">%1$d треков</string>
     <string name="title_video_picker">Выбор видео</string>
@@ -148,8 +155,8 @@
     <string name="desc_pip">Картинка в картинке</string>
     <string name="desc_fullscreen">Полноэкранный режим</string>
     <string name="comment_placeholder">Ваш комментарий…</string>
-    <string name="attachment_photo">Фото</string>
-    <string name="attachment_audio">Аудио</string>
+    <string name="attachment_photo">Фотография</string>
+    <string name="attachment_audio">Аудиозапись</string>
     <string name="repost_to_my_wall">На свою стену</string>
     <string name="repost_to_group">В сообщество</string>
     <string name="repost_choose_group">Выберите сообщество</string>
@@ -199,6 +206,8 @@
     <string name="action_message">Сообщение</string>
     <string name="saved_messages">Сохранённые сообщения</string>
     <string name="profile_wall_title">Записи на стене</string>
+    <string name="profile_wall_archive">Архив</string>
+    <string name="profile_wall_archive_title">Архив записей</string>
     <string name="profile_info_bdate">День рождения: %1$s</string>
     <string name="profile_info_city">Город: %1$s</string>
     <string name="profile_info_hometown">Родной город: %1$s</string>
@@ -282,7 +291,13 @@
     <string name="explore_voucher">Ваучер</string>
     <string name="explore_transfer">Перевести</string>
     <string name="explore_wallet_top_up_title">Пополнение баланса</string>
+    <string name="my_balance">Мой баланс</string>
     <string name="explore_games">Игры</string>
+    <string name="explore_birthdays_title">Дни рождения</string>
+    <string name="explore_birthday_today">Сегодня</string>
+    <string name="explore_birthday_tomorrow">Завтра</string>
+    <string name="explore_birthdays_show_all">Показать все</string>
+    <string name="explore_birthdays_empty">У друзей нет ближайших дней рождения</string>
 
     <!-- Music -->
     <string name="music_main">Главная</string>
@@ -362,6 +377,9 @@
     <string name="gift_select_title">Выберите подарок</string>
     <string name="gift_out_of_stock">Закончились</string>
     <string name="gift_free">Бесплатно</string>
+    <string name="gift_add_recipient">Добавить получателя</string>
+    <string name="gift_recipients">Получатели</string>
+    <string name="action_done">Готово</string>
 
     <!-- Plurals (Simplified for custom language support) -->
     <string name="votes_1">%1$d голос</string>
@@ -394,6 +412,7 @@
     <string name="note_item_format">%1$s • %2$d коммент.</string>
     <string name="select_recipient">Выберите получателя</string>
     <string name="transfer_votes">Перевод голосов</string>
+    <string name="current_balance_format">Текущий баланс: %1$s</string>
     <string name="name_surname_id">Имя, фамилия или ID</string>
     <string name="id_label">ID: %1$d</string>
     <string name="votes_count">Количество голосов</string>
@@ -431,6 +450,22 @@
     <string name="graffiti">Граффити</string>
     <string name="graffiti_title">Рисование</string>
     <string name="graffiti_undo">Отмена действия</string>
+    <string name="graffiti_redo">Повторить действие</string>
+    <string name="graffiti_tool_pen">Кисть</string>
+    <string name="graffiti_tool_marker">Маркер</string>
+    <string name="graffiti_tool_eraser">Ластик</string>
+    <string name="graffiti_background">Фоновое изображение</string>
+    <string name="graffiti_background_pick">Выбрать фон</string>
+    <string name="graffiti_background_remove">Удалить фон</string>
+    <string name="graffiti_opacity">Прозрачность</string>
+    <string name="graffiti_clear_title">Очистить холст?</string>
+    <string name="graffiti_clear_message">Все нарисованные штрихи будут удалены.</string>
+    <string name="graffiti_discard_title">Несохранённый рисунок</string>
+    <string name="graffiti_discard_message">Вы действительно хотите выйти? Все несохранённые изменения будут потеряны.</string>
+    <string name="graffiti_discard_confirm">Выйти</string>
+    <string name="graffiti_color_current">Текущий</string>
+    <string name="graffiti_color_new">Новый</string>
+    <string name="graffiti_color_hex">HEX</string>
     <string name="graffiti_weight">Вес</string>
     <string name="graffiti_thickness">Толщина:</string>
     <string name="color_picker_title">Выбор цвета</string>
@@ -467,6 +502,7 @@
     <string name="settings_developer_clicks_left">Осталось кликнуть %1$d раз...</string>
     <string name="settings_developer_clicks_last">Осталось кликнуть 1 раз!</string>
     <string name="settings_developer_success">Вы стали разработчиком!</string>
+    <string name="meaningless_clicks_counter">Счётчик бессмысленных нажатий: %1$d</string>
 
     <string name="settings_trigger_crash">Вызвать краш</string>
     <string name="settings_trigger_crash_desc">Намеренно вызывает аварийное завершение работы приложения для проверки обработчика ошибок.</string>
@@ -529,6 +565,8 @@
     <string name="website">Сайт</string>
     <string name="advanced_settings">Расширенные настройки</string>
     <string name="list_empty">Список пуст</string>
+    <string name="profile_closed_group">Это закрытое сообщество. Вступите в него, чтобы увидеть записи на стене.</string>
+    <string name="profile_closed_user">Это приватный профиль. Добавьте пользователя в друзья, чтобы увидеть его записи.</string>
     <string name="online">Онлайн</string>
     <string name="requests">Заявки</string>
     <string name="nothing_found">Ничего не найдено</string>
@@ -578,6 +616,7 @@
     <string name="author_format">Автор: %1$s</string>
     <string name="logout">Выйти из аккаунта</string>
     <string name="account_management">Управление аккаунтами</string>
+    <string name="switch_account">Сменить аккаунт</string>
     <string name="clear_cache">Очистить кеш</string>
     <string name="video_category">Видео</string>
     <string name="pause_on_scroll">Пауза при промотке</string>
@@ -609,6 +648,10 @@
     <string name="invisibility_desc">Отключает автоматическое обновление статуса «онлайн». Статус всё равно может обновиться при совершении действий (отправка сообщений и т.д.).</string>
     <string name="experimental_features">Экспериментальные функции</string>
     <string name="experimental_features_desc">Включает доступ к экспериментальным и не полностью готовым функциям (документы, источники, расширенные настройки).</string>
+    <string name="copy_raw_json">Копировать сырой JSON</string>
+    <string name="copy_raw_json_desc">Добавляет пункт «Скопировать сырой JSON» в меню комментариев, постов, сообщений, пользователей и групп.</string>
+    <string name="action_copy_raw_json">Скопировать сырой JSON</string>
+    <string name="json_copied">JSON скопирован в буфер обмена</string>
     <string name="client_name_label">Имя клиента (client_name)</string>
     <string name="client_name_desc">Влияет на отображаемое имя и иконку около ваших постов</string>
     <string name="custom_name">Собственное имя</string>
@@ -628,11 +671,29 @@
     <string name="action_decline">Отклонить</string>
     <string name="close">Закрыть</string>
     <string name="whats_new">Что у вас нового?</string>
+    <string name="create_post_placeholder_diary">Дорогой дневник, мне не подобрать слов, чтобы описать боль и унижение, которое я испытал...</string>
+    <string name="create_post_placeholder_dad">Мой батя делает вообще адовые блюда...</string>
+    <string name="create_post_placeholder_beetle">Жук и рак сошлись у речки, разговаривать словечки...</string>
+    <string name="create_post_placeholder_matcha">Matcha такой классный клиент!</string>
     <string name="friends">Друзья</string>
     <string name="followers">Подписчики</string>
     <string name="settings_general_desc">Аккаунты, кеш, о приложении</string>
     <string name="settings_appearance_desc">Тема, акцентный цвет</string>
     <string name="settings_music_desc">Загрузки, ListenBrainz</string>
+    <string name="settings_chats_desc">Свайпы, разметка, уведомления на панели навигации</string>
+    <string name="settings_show_nav_bar_notifications">Уведомления на панели навигации</string>
+    <string name="settings_show_nav_bar_notifications_desc">Показывать бейдж непрочитанных сообщений на панели навигации</string>
+    <string name="settings_enable_chat_markdown">Разметка Markdown в сообщениях</string>
+    <string name="settings_enable_chat_markdown_desc">Отображать форматирование текста (жирный, курсив, заголовки и др.) в личных сообщениях</string>
+    <string name="settings_chat_swipe_left_title">Свайп влево в списке чатов</string>
+    <string name="settings_chat_swipe_left_desc">Выберите действие, которое будет выполняться при свайпе влево в списке чатов.</string>
+    <string name="settings_chat_swipe_right_title">Свайп вправо в списке чатов</string>
+    <string name="settings_chat_swipe_right_desc">Выберите действие, которое будет выполняться при свайпе вправо в списке чатов.</string>
+    <string name="chat_swipe_action_none">Ничего</string>
+    <string name="chat_swipe_action_mute">Заглушить</string>
+    <string name="chat_swipe_action_archive">Архивировать</string>
+    <string name="chat_swipe_action_pin">Закрепить</string>
+    <string name="chat_swipe_action_delete">Удалить</string>
     <string name="settings_developer_desc">Идентификация клиента, API</string>
     <string name="settings_background_notifications">Уведомления в фоне</string>
     <string name="settings_background_notifications_desc">Позволяет получать сообщения, когда приложение закрыто. Показывает постоянное уведомление для стабильной работы.</string>
@@ -656,28 +717,40 @@
     <string name="recommendation_warning_desc">Данные песни могут быть неверными, возможно оригинальная песня отсутствует на инстансе, алгоритм рекомендаций выдал: %1$s — %2$s (%3$s)</string>
 
     <!-- Crash Notification -->
-    <string name="crash_title">произошёл вылет</string>
-    <string name="crash_copy_logs">скопировать логи</string>
-    <string name="crash_close">закрыть</string>
-    <string name="crash_message_1">мы искали баг, но он оказался быстрее...</string>
-    <string name="crash_message_2">кажется наш код решил уйти на кофе-брейк, возвращаем его на место...</string>
-    <string name="crash_message_3">отличный повод выпить чая и отдохнуть пока мы всё чиним</string>
-    <string name="crash_message_4">здесь только что пробежал гном и задел главный выключатель</string>
-    <string name="crash_message_5">попробуйте выключить и включить?..</string>
-    <string name="crash_message_6">вот к чему приводит вайбкод</string>
-    <string name="crash_message_7">приложение аварийно завершило работу, вызываем отряд фиксиков для починки</string>
+    <string name="crash_title">Whoops!</string>
+    <string name="crash_copy_logs">Скопировать логи</string>
+    <string name="crash_close">Закрыть</string>
+    <string name="crash_logs_copied">Логи скопированы в буфер обмена</string>
+    <string name="crash_message_1">Мы искали баг, но он оказался быстрее...</string>
+    <string name="crash_message_2">Кажется, наш код решил уйти на кофе-брейк, возвращаем его на место...</string>
+    <string name="crash_message_3">Отличный повод выпить чая и отдохнуть пока мы всё чиним</string>
+    <string name="crash_message_4">Здесь только что пробежал гном и задел главный выключатель</string>
+    <string name="crash_message_5">Попробуйте выключить и включить?..</string>
+    <string name="crash_message_6">Вот к чему приводит вайбкод</string>
+    <string name="crash_message_7">Приложение аварийно завершило работу.\nВызываем отряд фиксиков для починки</string>
     <string name="attachment">Вложение</string>
     <string name="edited_marker">ред.</string>
     <string name="pinned_message">Закреплённое сообщение</string>
     <string name="beta">БЕТА</string>
 
     <string name="settings_nsfw_category">NSFW</string>
+    <string name="settings_nsfw_title_18">(NSFW) Контент 18+</string>
+    <string name="settings_nsfw_card_title">Показывать контент 18+</string>
+    <string name="settings_nsfw_card_desc">В отличии от других контор, мы не запрашиваем у вас фото паспорта и вашего лица, а даём свободу воли. Хотите видеть boobs? Не вопрос!</string>
     <string name="settings_nsfw_visibility">Видимость NSFW</string>
     <string name="settings_nsfw_visibility_hide">Скрывать</string>
     <string name="settings_nsfw_visibility_show">Показывать</string>
     <string name="settings_nsfw_hiding_style">Скрытие NSFW</string>
     <string name="settings_nsfw_hiding_style_blur">Блюр</string>
     <string name="settings_nsfw_hiding_style_fill">Заливка</string>
+    <string name="settings_nsfw_method">Метод скрытия</string>
+    <string name="settings_nsfw_method_none">Нету</string>
+    <string name="settings_nsfw_sync">Синхронизировать с профилем OpenVK</string>
+    <string name="settings_nsfw_server_tolerance_hint">На сервере OpenVK: %s</string>
+    <string name="settings_nsfw_server_tolerance_0">скрывать из ленты (0)</string>
+    <string name="settings_nsfw_server_tolerance_1">блюрить (1)</string>
+    <string name="settings_nsfw_server_tolerance_2">показывать (2)</string>
+    <string name="settings_nsfw_sync_success">Настройки профиля синхронизированы с сервером</string>
 
     <string name="restart_dialog_title">Требуется перезапуск</string>
     <string name="restart_dialog_message">Для вступления изменений в силу необходимо перезапустить приложение.</string>
@@ -696,4 +769,10 @@
     <string name="settings_matcha_new_version">Доступно обновление: %1$s -> %2$s</string>
     <string name="update_dialog_title">Доступно обновление</string>
     <string name="update_dialog_whats_new">Что нового:</string>
+    <string name="title_likers">Оценили</string>
+    <string name="likers_empty">Никто ещё не оценил</string>
+    <string name="action_play_music">Включить музыку</string>
+    <string name="action_pause_music">Пауза</string>
+    <string name="action_mark_all_read">Прочитать всё</string>
+    <string name="action_send_votes">Отправить голоса</string>
 </resources>

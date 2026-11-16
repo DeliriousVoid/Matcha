@@ -1,7 +1,5 @@
 package com.deliriousvoid.openvkmatcha.ui.screens.settings
 
-import com.deliriousvoid.openvkmatcha.R
-import com.deliriousvoid.openvkmatcha.ui.util.matchaStringResource
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
@@ -26,20 +24,21 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import com.deliriousvoid.openvkmatcha.R
+import com.deliriousvoid.openvkmatcha.ui.components.SettingsCategoryHeader
 import com.deliriousvoid.openvkmatcha.ui.navigation.MainTab
 import com.deliriousvoid.openvkmatcha.ui.navigation.Routes
+import com.deliriousvoid.openvkmatcha.ui.util.matchaStringResource
 import com.deliriousvoid.openvkmatcha.ui.viewmodel.SettingsViewModel
 import com.deliriousvoid.openvkmatcha.util.AppEvents
 import com.deliriousvoid.openvkmatcha.util.TopBarState
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NavigationSettingsScreen(
     viewModel: SettingsViewModel,
-    onBack: () -> Unit
+    @Suppress("UNUSED_PARAMETER") onBack: () -> Unit
 ) {
     val activeTabs by viewModel.navigationTabs.collectAsState()
     val allTabs = MainTab.entries
@@ -75,22 +74,16 @@ fun NavigationSettingsScreen(
     }
 
     LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 16.dp)
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(bottom = 16.dp)
     ) {
         item {
-            Text(
-                text = matchaStringResource(R.string.active_tabs),
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(vertical = 16.dp)
-            )
+            SettingsCategoryHeader(title = matchaStringResource(R.string.active_tabs))
             Text(
                 text = matchaStringResource(R.string.nav_drag_desc),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(bottom = 8.dp)
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp)
             )
         }
 
@@ -148,12 +141,7 @@ fun NavigationSettingsScreen(
 
         if (availableTabs.isNotEmpty()) {
             item {
-                Text(
-                    text = matchaStringResource(R.string.available_tabs),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(top = 24.dp, bottom = 16.dp)
-                )
+                SettingsCategoryHeader(title = matchaStringResource(R.string.available_tabs))
             }
 
             itemsIndexed(availableTabs, key = { _, tab -> "avail_${tab.name}" }) { _, tab ->
@@ -194,7 +182,7 @@ fun DraggableTabItem(
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 4.dp)
+            .padding(horizontal = 16.dp, vertical = 4.dp)
             .graphicsLayer {
                 translationY = draggingOffset
             }
@@ -270,7 +258,7 @@ fun AvailableTabItem(
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 4.dp)
+            .padding(horizontal = 16.dp, vertical = 4.dp)
             .clip(RoundedCornerShape(12.dp))
             .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f)),
         color = Color.Transparent

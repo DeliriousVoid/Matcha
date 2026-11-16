@@ -133,6 +133,13 @@ fun ChatCompactMiniPlayer(
     val duration by playerViewModel.duration.collectAsState()
 
     var isClosedLocally by remember(currentTrack?.stableId) { mutableStateOf(false) }
+
+    LaunchedEffect(isPlaying) {
+        if (isPlaying) {
+            isClosedLocally = false
+        }
+    }
+
     val isVisible = currentTrack != null && !isClosedLocally
 
     AnimatedVisibility(

@@ -9,6 +9,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
 import com.deliriousvoid.openvkmatcha.data.model.*
 
 @Composable
@@ -18,6 +19,7 @@ fun CommentAttachmentsList(
     audios: List<AudioTrack>,
     documents: List<Document>,
     poll: Poll?,
+    sticker: MessageAttachment.Sticker? = null,
     onAudioClick: (List<AudioTrack>, Int) -> Unit = { _, _ -> },
     onAudioToggleAdded: (AudioTrack) -> Unit = {},
     onAudioDownload: (AudioTrack) -> Unit = {},
@@ -33,6 +35,17 @@ fun CommentAttachmentsList(
     isDialog: Boolean = false
 ) {
     Column(modifier = Modifier.fillMaxWidth()) {
+        if (sticker != null && sticker.url.isNotBlank()) {
+            Spacer(modifier = Modifier.height(8.dp))
+            AsyncImage(
+                model = sticker.url,
+                contentDescription = null,
+                modifier = Modifier
+                    .size(160.dp)
+                    .padding(vertical = 4.dp)
+            )
+        }
+
         if (imageUrls.isNotEmpty()) {
             Spacer(modifier = Modifier.height(8.dp))
             PostImageGrid(

@@ -9,6 +9,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -82,40 +83,125 @@ fun SendGiftScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.SpaceBetween
             ) {
-                val selectedFriend = state.friends.find { it.id == state.selectedUserId }
-                
+                // User Balance (Top Header Accent)
+                if (state.balance != null) {
+                    Text(
+                        text = matchaStringResource(R.string.current_balance_format, StringUtils.getPollVotesString(state.balance!!)),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(bottom = 12.dp)
+                    )
+                }
+
                 // Recipient Section
                 Surface(
-                    onClick = { showFriendPicker = true },
                     shape = RoundedCornerShape(12.dp),
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Row(
-                        modifier = Modifier.padding(12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        if (selectedFriend != null) {
-                            AsyncImage(
-                                model = selectedFriend.photo200,
-                                contentDescription = null,
-                                modifier = Modifier.size(40.dp).clip(CircleShape),
-                                contentScale = ContentScale.Crop
-                            )
-                        } else {
-                            Box(
-                                modifier = Modifier.size(40.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.1f)),
-                                contentAlignment = Alignment.Center
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        val selectedFriends = state.selectedUserIds.mapNotNull { id -> state.friends.find { it.id == id } }
+                        val label = if (selectedFriends.size > 1) matchaStringResource(R.string.gift_recipients) else matchaStringResource(R.string.gift_recipient)
+
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(bottom = 8.dp)
+                        )
+
+                        if (selectedFriends.isEmpty()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable { showFriendPicker = true }
+                                    .padding(vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text("?", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                                Box(
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.1f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text("?", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                                }
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Text(
+                                    text = matchaStringResource(R.string.gift_choose_hint),
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    fontWeight = FontWeight.Medium,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        } else {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                selectedFriends.forEach { friend ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        AsyncImage(
+                                            model = friend.photo200,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(40.dp).clip(CircleShape),
+                                            contentScale = ContentScale.Crop
+                                        )
+                                        Spacer(modifier = Modifier.width(12.dp))
+                                        Text(
+                                            text = friend.fullName,
+                                            style = MaterialTheme.typography.bodyLarge,
+                                            fontWeight = FontWeight.Medium,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        IconButton(
+                                            onClick = { viewModel.removeUser(friend.id) },
+                                            modifier = Modifier.size(32.dp)
+                                        ) {
+                                            Icon(
+                                                Icons.Default.Close,
+                                                contentDescription = "Remove",
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                }
+
+                                HorizontalDivider(
+                                    modifier = Modifier.padding(vertical = 4.dp),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.15f)
+                                )
+
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable { showFriendPicker = true }
+                                        .padding(vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Add,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = matchaStringResource(R.string.gift_add_recipient),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
                             }
                         }
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(matchaStringResource(R.string.gift_recipient), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-                            Text(selectedFriend?.fullName ?: matchaStringResource(R.string.gift_choose_hint), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
-                        }
-                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
 
@@ -222,18 +308,28 @@ fun SendGiftScreen(
                     )
                 }
 
+                val totalCost = if (state.selectedGift != null && state.selectedUserIds.isNotEmpty()) {
+                    (state.selectedGift!!.price ?: 0) * state.selectedUserIds.size
+                } else 0
+
+                val buttonText = if (state.selectedGift != null && state.selectedUserIds.isNotEmpty()) {
+                    StringUtils.getPollVotesString(totalCost)
+                } else {
+                    matchaStringResource(R.string.action_send)
+                }
+
                 Button(
                     onClick = { viewModel.send() },
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(56.dp),
                     shape = RoundedCornerShape(16.dp),
-                    enabled = state.selectedUserId != null && state.selectedGift != null && !state.isLoading
+                    enabled = state.selectedUserIds.isNotEmpty() && state.selectedGift != null && !state.isLoading
                 ) {
                     if (state.isLoading) {
                         CircularProgressIndicator(modifier = Modifier.size(24.dp), color = MaterialTheme.colorScheme.onPrimary, strokeWidth = 2.dp)
                     } else {
-                        Text(matchaStringResource(R.string.action_send), style = MaterialTheme.typography.titleMedium)
+                        Text(buttonText, style = MaterialTheme.typography.titleMedium)
                     }
                 }
             }
@@ -249,21 +345,29 @@ fun SendGiftScreen(
         ) {
             ThemedPopupBackground {
                 Column(modifier = Modifier.fillMaxHeight(0.7f).padding(horizontal = 16.dp)) {
-                    Text(
-                        matchaStringResource(R.string.gift_who_to_send),
-                        style = MaterialTheme.typography.titleLarge,
-                        modifier = Modifier.padding(bottom = 16.dp)
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            matchaStringResource(R.string.gift_who_to_send),
+                            style = MaterialTheme.typography.titleLarge
+                        )
+                        TextButton(onClick = { showFriendPicker = false }) {
+                            Text(matchaStringResource(R.string.action_done))
+                        }
+                    }
                     androidx.compose.foundation.lazy.LazyColumn(modifier = Modifier.fillMaxWidth()) {
                         items(state.friends) { friend ->
+                            val isSelected = state.selectedUserIds.contains(friend.id)
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clickable {
-                                        viewModel.selectUser(friend.id)
-                                        showFriendPicker = false
+                                        viewModel.toggleUserSelection(friend.id)
                                     }
-                                    .padding(vertical = 12.dp),
+                                    .padding(vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 AsyncImage(
@@ -273,7 +377,16 @@ fun SendGiftScreen(
                                     contentScale = ContentScale.Crop
                                 )
                                 Spacer(modifier = Modifier.width(16.dp))
-                                Text(friend.fullName, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+                                Text(
+                                    friend.fullName,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    fontWeight = FontWeight.Medium,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Checkbox(
+                                    checked = isSelected,
+                                    onCheckedChange = { viewModel.toggleUserSelection(friend.id) }
+                                )
                             }
                         }
                     }

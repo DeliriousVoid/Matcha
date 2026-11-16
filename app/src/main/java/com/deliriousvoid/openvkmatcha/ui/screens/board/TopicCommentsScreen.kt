@@ -3,16 +3,24 @@ package com.deliriousvoid.openvkmatcha.ui.screens.board
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import com.deliriousvoid.openvkmatcha.data.model.LikersTarget
+import com.deliriousvoid.openvkmatcha.ui.components.LikersBottomSheet
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Code
+import androidx.compose.material.icons.filled.Gesture
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -47,6 +55,9 @@ import com.deliriousvoid.openvkmatcha.data.model.AttachmentType
 import com.deliriousvoid.openvkmatcha.data.model.PendingAttachment
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AttachFile
+import androidx.compose.material.icons.filled.Photo
+import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.MusicNote
@@ -75,6 +86,8 @@ fun TopicCommentsScreen(
     onOpenPlaylist: (Int, Int, String) -> Unit = { _, _, _ -> },
     onOpenComments: (Int, Int) -> Unit = { _, _ -> },
     onOpenMusic: (Int, String) -> Unit = { _, _ -> },
+    onOpenGraffiti: () -> Unit = {},
+    resultGraffiti: android.net.Uri? = null,
     viewModel: BoardViewModel = viewModel(factory = BoardViewModel.factory(groupId, topicId, vidGuess)),
     musicActionsViewModel: MusicActionsViewModel = viewModel(factory = MusicActionsViewModel.factory()),
     playerViewModel: PlayerViewModel = viewModel(factory = PlayerViewModel.factory()),
@@ -90,9 +103,18 @@ fun TopicCommentsScreen(
     var reportingComment by remember { mutableStateOf<TopicComment?>(null) }
     var viewerInitialIndex by remember { mutableIntStateOf(-1) }
     var activeCommentForViewer by remember { mutableStateOf<TopicComment?>(null) }
+    var likersTarget by remember { mutableStateOf<LikersTarget?>(null) }
 
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         uri?.let { viewModel.addAttachment(it, AttachmentType.PHOTO) }
+    }
+
+    var lastConsumedGraffiti by rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(resultGraffiti) {
+        if (resultGraffiti != null && resultGraffiti.toString() != lastConsumedGraffiti) {
+            lastConsumedGraffiti = resultGraffiti.toString()
+            viewModel.addAttachment(resultGraffiti, AttachmentType.GRAFFITI, name = "graffiti_${System.currentTimeMillis()}.png")
+        }
     }
 
     val shouldLoadMore = remember {
@@ -158,6 +180,7 @@ fun TopicCommentsScreen(
                                 onReplyClick = { viewModel.replyTo(comment) },
                                 onReportClick = { reportingComment = comment },
                                 onLikeClick = { viewModel.toggleLike(comment) },
+                                onLikeLongClick = { likersTarget = LikersTarget("topic_comment", -groupId, comment.id, comment.likeCount) },
                                 onAudioClick = { tracks, index -> playerViewModel.play(tracks, index, PlaylistSource.LocalAudio(tracks)) },
                                 onAudioToggleAdded = { musicActionsViewModel.toggleTrackAdded(it) },
                                 onDownload = { musicActionsViewModel.downloadTrack(it) },
@@ -204,6 +227,7 @@ fun TopicCommentsScreen(
             onFromGroupChange = viewModel::setFromGroup,
             onRemoveAttachment = viewModel::removeAttachment,
             onAddPhoto = { photoPicker.launch("image/*") },
+            onAddGraffiti = onOpenGraffiti,
             onAddVideo = { showVideoPicker = true },
             onAddAudio = { showMusicPicker = true },
             onAddDoc = { showDocsPicker = true },
@@ -263,6 +287,14 @@ fun TopicCommentsScreen(
         )
     }
 
+    likersTarget?.let { target ->
+        LikersBottomSheet(
+            target = target,
+            onDismiss = { likersTarget = null },
+            onOpenProfile = { onOpenProfile(it) }
+        )
+    }
+
     if (viewerInitialIndex != -1 && activeCommentForViewer != null) {
         val comment = activeCommentForViewer!!
         val gifDocs = comment.documents.filter { it.ext.lowercase() == "gif" || it.type == 3 || !it.previewGifUrl.isNullOrBlank() || (it.url != null && it.url.lowercase().contains("gif")) }
@@ -294,6 +326,7 @@ private fun CommentItem(
     onReplyClick: () -> Unit = {},
     onReportClick: () -> Unit = {},
     onLikeClick: () -> Unit = {},
+    onLikeLongClick: () -> Unit = {},
     onAudioClick: (List<AudioTrack>, Int) -> Unit = { _, _ -> },
     onAudioToggleAdded: (AudioTrack) -> Unit = {},
     onDownload: (AudioTrack) -> Unit = {},
@@ -309,6 +342,8 @@ private fun CommentItem(
 ) {
     var showMenu by remember { mutableStateOf(false) }
     val clipboardManager = androidx.compose.ui.platform.LocalClipboardManager.current
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val haptic = LocalHapticFeedback.current
     val primaryColor = MaterialTheme.colorScheme.primary
 
     Box(
@@ -401,6 +436,18 @@ private fun CommentItem(
                                 clipboardManager.setText(androidx.compose.ui.text.AnnotatedString(comment.text))
                             }
                         )
+                        if (com.deliriousvoid.openvkmatcha.util.StringUtils.isCopyRawJsonEnabled(context)) {
+                            DropdownMenuItem(
+                                text = { Text(matchaStringResource(R.string.action_copy_raw_json)) },
+                                leadingIcon = { Icon(Icons.Default.Code, null) },
+                                onClick = {
+                                    showMenu = false
+                                    val jsonText = comment.rawJson ?: "{ \"id\": ${comment.id}, \"text\": \"${comment.text}\" }"
+                                    clipboardManager.setText(androidx.compose.ui.text.AnnotatedString(jsonText))
+                                    android.widget.Toast.makeText(context, R.string.json_copied, android.widget.Toast.LENGTH_SHORT).show()
+                                }
+                            )
+                        }
                         DropdownMenuItem(
                             text = { Text(matchaStringResource(R.string.action_report)) },
                             onClick = { showMenu = false; onReportClick() }
@@ -426,6 +473,7 @@ private fun CommentItem(
                 audios = comment.audios,
                 documents = comment.documents,
                 poll = comment.poll,
+                sticker = comment.sticker,
                 onAudioClick = onAudioClick,
                 onAudioToggleAdded = onAudioToggleAdded,
                 onAudioDownload = onDownload,
@@ -446,7 +494,13 @@ private fun CommentItem(
                 horizontalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 Row(
-                    modifier = Modifier.clickable { onLikeClick() },
+                    modifier = Modifier.combinedClickable(
+                        onClick = { onLikeClick() },
+                        onLongClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onLikeLongClick()
+                        }
+                    ),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
@@ -491,6 +545,7 @@ private fun CommentInput(
     onFromGroupChange: (Boolean) -> Unit = {},
     onRemoveAttachment: (PendingAttachment) -> Unit,
     onAddPhoto: () -> Unit,
+    onAddGraffiti: () -> Unit = {},
     onAddVideo: () -> Unit,
     onAddAudio: () -> Unit,
     onAddDoc: () -> Unit,
@@ -583,36 +638,6 @@ private fun CommentInput(
                     .fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(onClick = { showAttachMenu = true }) {
-                    Icon(Icons.Default.Add, matchaStringResource(R.string.attach), tint = MaterialTheme.colorScheme.primary)
-                    
-                    DropdownMenu(
-                        expanded = showAttachMenu,
-                        onDismissRequest = { showAttachMenu = false }
-                    ) {
-                        DropdownMenuItem(
-                            text = { Text(matchaStringResource(R.string.attachment_photo)) },
-                            onClick = { showAttachMenu = false; onAddPhoto() }
-                        )
-                        if (isDeveloperMode) {
-                            DropdownMenuItem(
-                                text = { Text(matchaStringResource(R.string.attachment_video)) },
-                                onClick = { showAttachMenu = false; onAddVideo() }
-                            )
-                        }
-                        DropdownMenuItem(
-                            text = { Text(matchaStringResource(R.string.attachment_audio)) },
-                            onClick = { showAttachMenu = false; onAddAudio() }
-                        )
-                        if (isDeveloperMode) {
-                            DropdownMenuItem(
-                                text = { Text(matchaStringResource(R.string.attachment_document)) },
-                                onClick = { showAttachMenu = false; onAddDoc() }
-                            )
-                        }
-                    }
-                }
-
                 OutlinedTextField(
                     value = textFieldValue,
                     onValueChange = {
@@ -633,6 +658,53 @@ private fun CommentInput(
                         unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
                     )
                 )
+
+                Box {
+                    IconButton(
+                        onClick = { showAttachMenu = true },
+                        enabled = pendingAttachments.size < 10 && !isSending
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.AttachFile,
+                            contentDescription = matchaStringResource(R.string.attach)
+                        )
+                    }
+
+                    DropdownMenu(
+                        expanded = showAttachMenu,
+                        onDismissRequest = { showAttachMenu = false }
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text(matchaStringResource(R.string.attachment_photo)) },
+                            leadingIcon = { Icon(Icons.Default.Photo, null) },
+                            onClick = { showAttachMenu = false; onAddPhoto() }
+                        )
+                        DropdownMenuItem(
+                            text = { Text(matchaStringResource(R.string.graffiti)) },
+                            leadingIcon = { Icon(Icons.Default.Gesture, null) },
+                            onClick = { showAttachMenu = false; onAddGraffiti() }
+                        )
+                        if (isDeveloperMode) {
+                            DropdownMenuItem(
+                                text = { Text(matchaStringResource(R.string.attachment_video)) },
+                                leadingIcon = { Icon(Icons.Default.Videocam, null) },
+                                onClick = { showAttachMenu = false; onAddVideo() }
+                            )
+                        }
+                        DropdownMenuItem(
+                            text = { Text(matchaStringResource(R.string.attachment_audio)) },
+                            leadingIcon = { Icon(Icons.Default.MusicNote, null) },
+                            onClick = { showAttachMenu = false; onAddAudio() }
+                        )
+                        if (isDeveloperMode) {
+                            DropdownMenuItem(
+                                text = { Text(matchaStringResource(R.string.attachment_document)) },
+                                leadingIcon = { Icon(Icons.Default.Description, null) },
+                                onClick = { showAttachMenu = false; onAddDoc() }
+                            )
+                        }
+                    }
+                }
                 
                 if (isSending) {
                     CircularProgressIndicator(
@@ -642,12 +714,14 @@ private fun CommentInput(
                 } else {
                     IconButton(
                         onClick = onSend,
-                        enabled = text.isNotBlank() || pendingAttachments.isNotEmpty()
+                        enabled = text.isNotBlank() || pendingAttachments.isNotEmpty(),
+                        colors = IconButtonDefaults.iconButtonColors(
+                            contentColor = MaterialTheme.colorScheme.primary
+                        )
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.Send,
-                            contentDescription = matchaStringResource(R.string.action_send),
-                            tint = if (text.isNotBlank() || pendingAttachments.isNotEmpty()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                            contentDescription = matchaStringResource(R.string.action_send)
                         )
                     }
                 }

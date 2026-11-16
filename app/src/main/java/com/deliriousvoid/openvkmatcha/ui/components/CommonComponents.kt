@@ -40,10 +40,19 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.GetApp
+import androidx.compose.material.icons.filled.Archive
+import androidx.compose.material.icons.filled.Unarchive
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.material.icons.filled.DragHandle
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.zIndex
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.filled.Link
@@ -59,9 +68,13 @@ import androidx.compose.material.icons.filled.PersonRemove
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.GroupAdd
 import androidx.compose.material.icons.filled.GroupRemove
+import androidx.compose.material.icons.filled.EventAvailable
+import androidx.compose.material.icons.filled.EventBusy
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Campaign
+import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.filled.Visibility
+import com.deliriousvoid.openvkmatcha.ui.util.formatShortCount
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.SentimentVeryDissatisfied
 import androidx.compose.material.icons.filled.Warning
@@ -127,6 +140,9 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.text.SpanStyle
 import android.content.Intent
 import android.net.Uri
 import coil.compose.AsyncImage
@@ -302,6 +318,8 @@ fun ExpandableParsedText(
     onWallClick: (Int, Int) -> Unit = { _, _ -> },
     onMusicClick: (Int) -> Unit = {},
     onPlaylistClick: (Int, Int) -> Unit = { _, _ -> },
+    onChatClick: (Int) -> Unit = {},
+    onJoinChatClick: ((String) -> Unit)? = null,
     onDefaultClick: () -> Unit = {},
     onDoubleTap: ((androidx.compose.ui.geometry.Offset) -> Unit)? = null,
     style: TextStyle = MaterialTheme.typography.bodyLarge,
@@ -318,6 +336,8 @@ fun ExpandableParsedText(
             onWallClick = onWallClick,
             onMusicClick = onMusicClick,
             onPlaylistClick = onPlaylistClick,
+            onChatClick = onChatClick,
+            onJoinChatClick = onJoinChatClick,
             onDefaultClick = onDefaultClick,
             onDoubleTap = onDoubleTap,
             style = style,
@@ -394,6 +414,8 @@ fun PostCard(
     onDeleteClick: (Post) -> Unit = {},
     onPinClick: (Post) -> Unit = {},
     onUnpinClick: (Post) -> Unit = {},
+    onArchiveClick: (Post) -> Unit = {},
+    onUnarchiveClick: (Post) -> Unit = {},
     onReportClick: (Post) -> Unit = {},
     onPollVote: (Post, List<Int>) -> Unit = { _, _ -> },
     onGeoClick: (Geo) -> Unit = {},
@@ -401,10 +423,12 @@ fun PostCard(
     doubleTapTimeout: Long = 100L,
     nsfwVisibility: NsfwVisibility = NsfwVisibility.HIDE,
     nsfwHidingStyle: NsfwHidingStyle = NsfwHidingStyle.BLUR,
+    onLikeLongClick: () -> Unit = {},
 ) {
     RepostContent(
         post = post,
         onLikeClick = onLikeClick,
+        onLikeLongClick = onLikeLongClick,
         modifier = modifier,
         onCommentClick = onCommentClick,
         onRepostClick = onRepostClick,
@@ -427,6 +451,8 @@ fun PostCard(
         onDeleteClick = onDeleteClick,
         onPinClick = onPinClick,
         onUnpinClick = onUnpinClick,
+        onArchiveClick = onArchiveClick,
+        onUnarchiveClick = onUnarchiveClick,
         onReportClick = onReportClick,
         onPollVote = onPollVote,
         onGeoClick = onGeoClick,
@@ -465,6 +491,8 @@ fun RepostContent(
     onDeleteClick: (Post) -> Unit = {},
     onPinClick: (Post) -> Unit = {},
     onUnpinClick: (Post) -> Unit = {},
+    onArchiveClick: (Post) -> Unit = {},
+    onUnarchiveClick: (Post) -> Unit = {},
     onReportClick: (Post) -> Unit = {},
     onPollVote: (Post, List<Int>) -> Unit = { _, _ -> },
     onGeoClick: (Geo) -> Unit = {},
@@ -472,6 +500,7 @@ fun RepostContent(
     doubleTapTimeout: Long = 100L,
     nsfwVisibility: NsfwVisibility = NsfwVisibility.HIDE,
     nsfwHidingStyle: NsfwHidingStyle = NsfwHidingStyle.BLUR,
+    onLikeLongClick: () -> Unit = {},
     depth: Int = 0
 ) {
     var showMenu by remember { mutableStateOf(false) }
@@ -585,7 +614,7 @@ fun RepostContent(
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
-                                    if (post.authorVerified || com.deliriousvoid.openvkmatcha.Constants.CUSTOM_VERIFIED_IDS.contains(post.authorId)) {
+                                    if (post.authorVerified || Constants.isCustomVerified(post.authorId)) {
                                         Spacer(modifier = Modifier.width(4.dp))
                                         VerifiedBadge(
                                             userId = post.authorId,
@@ -644,8 +673,9 @@ fun RepostContent(
                         val canEdit = !isRepost && (post.canEdit || isAuthor)
                         val canDelete = !isRepost && (post.canDelete || isAuthor || isOwner)
                         val canPin = !isRepost && (post.canPin || isOwner)
+                        val canArchive = !isRepost && (post.canArchive || isOwner || isAuthor)
 
-                        val showTopMenu = !isRepost && (canEdit || canDelete || canPin || (currentUserId != null && post.authorId != currentUserId))
+                        val showTopMenu = !isRepost && (canEdit || canDelete || canPin || canArchive || (currentUserId != null && post.authorId != currentUserId))
                         val showRepostMenu = isRepost
 
                         if (showTopMenu || showRepostMenu) {
@@ -669,6 +699,19 @@ fun RepostContent(
                                             clipboardManager.setText(androidx.compose.ui.text.AnnotatedString(post.text))
                                         }
                                     )
+                                    val localContext = androidx.compose.ui.platform.LocalContext.current
+                                    if (com.deliriousvoid.openvkmatcha.util.StringUtils.isCopyRawJsonEnabled(localContext)) {
+                                        DropdownMenuItem(
+                                            text = { Text(matchaStringResource(R.string.action_copy_raw_json)) },
+                                            leadingIcon = { Icon(Icons.Default.Code, null) },
+                                            onClick = {
+                                                showMenu = false
+                                                val jsonText = post.rawJson ?: "{ \"id\": ${post.id}, \"owner_id\": ${post.ownerId}, \"text\": \"${post.text}\" }"
+                                                clipboardManager.setText(androidx.compose.ui.text.AnnotatedString(jsonText))
+                                                android.widget.Toast.makeText(localContext, R.string.json_copied, android.widget.Toast.LENGTH_SHORT).show()
+                                            }
+                                        )
+                                    }
                                     if (!isRepost) {
                                         if (canPin) {
                                             DropdownMenuItem(
@@ -682,6 +725,21 @@ fun RepostContent(
                                                 onClick = {
                                                     showMenu = false
                                                     if (post.isPinned) onUnpinClick(post) else onPinClick(post)
+                                                }
+                                            )
+                                        }
+                                        if (canArchive) {
+                                            DropdownMenuItem(
+                                                text = { Text(if (post.isArchived) matchaStringResource(R.string.action_unarchive) else matchaStringResource(R.string.action_archive)) },
+                                                leadingIcon = {
+                                                    Icon(
+                                                        imageVector = if (post.isArchived) Icons.Default.Unarchive else Icons.Default.Archive,
+                                                        contentDescription = null
+                                                    )
+                                                },
+                                                onClick = {
+                                                    showMenu = false
+                                                    if (post.isArchived) onUnarchiveClick(post) else onArchiveClick(post)
                                                 }
                                             )
                                         }
@@ -730,13 +788,15 @@ fun RepostContent(
                         }
                     }
 
+                    val shouldHideNsfwMedia = post.isNsfw && !isRevealed && nsfwHidingStyle != NsfwHidingStyle.NONE
+
                     Box(modifier = Modifier.fillMaxWidth()) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .let {
-                                    if (post.isNsfw && !isRevealed && nsfwVisibility == NsfwVisibility.HIDE) {
-                                        if (nsfwHidingStyle == NsfwHidingStyle.BLUR) it.blur(25.dp) else it
+                                    if (shouldHideNsfwMedia && nsfwHidingStyle == NsfwHidingStyle.BLUR) {
+                                        it.blur(25.dp)
                                     } else it
                                 }
                         ) {
@@ -764,7 +824,7 @@ fun RepostContent(
                                 var imageCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
                                 PostImageGrid(
                                     imageUrls = post.imageUrls,
-                                    onImageClick = { if (!post.isNsfw || isRevealed) viewerInitialIndex = it },
+                                    onImageClick = { if (!shouldHideNsfwMedia) viewerInitialIndex = it },
                                     onDoubleTap = if (doubleTapEnabled) { offset -> imageCoords?.let { triggerDoubleTap(it, offset) } } else null,
                                     modifier = Modifier.onGloballyPositioned { imageCoords = it },
                                     isDialog = false
@@ -781,7 +841,7 @@ fun RepostContent(
                                     GifPostItem(
                                         document = gif,
                                         onClick = { 
-                                            if (!post.isNsfw || isRevealed) {
+                                            if (!shouldHideNsfwMedia) {
                                                 viewerInitialIndex = post.imageUrls.size + gifDocs.indexOf(gif)
                                             }
                                         },
@@ -905,13 +965,14 @@ fun RepostContent(
                                     onDismiss = { viewerInitialIndex = -1 },
                                     post = post,
                                     onLikeClick = onLikeClick,
+                                    onLikeLongClick = onLikeLongClick,
                                     onCommentClick = onCommentClick,
                                     onRepostClick = onRepostClick
                                 )
                             }
                         }
 
-                        if (post.isNsfw && !isRevealed && nsfwVisibility == NsfwVisibility.HIDE) {
+                        if (shouldHideNsfwMedia) {
                             NsfwSpoiler(
                                 onClick = {
                                     post.isNsfwRevealed = true
@@ -996,60 +1057,94 @@ fun RepostContent(
 
                     if (!isRepost) {
                         Spacer(modifier = Modifier.height(12.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
                             Row(
-                                modifier = Modifier.clickable(onClick = onLikeClick),
-                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(20.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(
-                                    imageVector = if (post.isLiked) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                                    contentDescription = null,
-                                    tint = if (post.isLiked) LocalExtraColors.current.like else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(20.dp),
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = post.likeCount.toString(),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
+                                Row(
+                                    modifier = Modifier.combinedClickable(
+                                        onClick = onLikeClick,
+                                        onLongClick = {
+                                            haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                                            onLikeLongClick()
+                                        }
+                                    ),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Icon(
+                                        imageVector = if (post.isLiked) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                                        contentDescription = null,
+                                        tint = if (post.isLiked) LocalExtraColors.current.like else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = post.likeCount.toString(),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier.clickable(onClick = { onCommentClick(post.ownerId, post.id) }),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.ChatBubbleOutline,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = post.commentCount.toString(),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier.clickable(onClick = onRepostClick),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Campaign,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier
+                                            .size(20.dp)
+                                            .scale(1.2f)
+                                            .offset(y = (-1).dp),
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = post.repostCount.toString(),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
                             }
-                            Row(
-                                modifier = Modifier.clickable(onClick = { onCommentClick(post.ownerId, post.id) }),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.ChatBubbleOutline,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(20.dp),
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = post.commentCount.toString(),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            Row(
-                                modifier = Modifier.clickable(onClick = onRepostClick),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Campaign,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier
-                                        .size(20.dp)
-                                        .scale(1.2f)
-                                        .offset(y = (-1).dp),
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = post.repostCount.toString(),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
+
+                            if (post.viewsCount > 0) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Visibility,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = formatShortCount(post.viewsCount),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                    )
+                                }
                             }
                         }
                     }
@@ -1075,13 +1170,30 @@ fun RepostContent(
 fun ConversationItem(
     conversation: Conversation,
     typingStatus: String? = null,
+    draftText: String? = null,
     onClick: () -> Unit,
     onLongClick: (() -> Unit)? = null,
+    isSelected: Boolean = false,
+    showDragHandle: Boolean = false,
+    onDragStart: (() -> Unit)? = null,
+    onDrag: ((Float) -> Unit)? = null,
+    onDragEnd: (() -> Unit)? = null,
+    isDragging: Boolean = false,
+    draggingOffset: Float = 0f,
     modifier: Modifier = Modifier,
 ) {
+    val currentOnDragStart by rememberUpdatedState(onDragStart)
+    val currentOnDrag by rememberUpdatedState(onDrag)
+    val currentOnDragEnd by rememberUpdatedState(onDragEnd)
+
     Row(
         modifier = modifier
             .fillMaxWidth()
+            .graphicsLayer {
+                translationY = draggingOffset
+            }
+            .zIndex(if (isDragging) 1f else 0f)
+            .background(if (isDragging) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.3f) else if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.15f) else Color.Transparent)
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1123,6 +1235,22 @@ fun ConversationItem(
                 dotSize = 10.dp,
                 iconSize = 14.dp
             )
+            if (isSelected) {
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.85f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Check,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
+            }
         }
         Spacer(modifier = Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
@@ -1135,11 +1263,22 @@ fun ConversationItem(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false),
                 )
-                if (conversation.peer.verified || com.deliriousvoid.openvkmatcha.Constants.CUSTOM_VERIFIED_IDS.contains(conversation.peer.id)) {
+                if (conversation.peer.verified || Constants.isCustomVerified(conversation.peer.id)) {
                     Spacer(modifier = Modifier.width(4.dp))
                     VerifiedBadge(
                         userId = conversation.peer.id,
                         isVerified = conversation.peer.verified,
+                    )
+                }
+                if (conversation.isPinned) {
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Icon(
+                        imageVector = Icons.Default.PushPin,
+                        contentDescription = "Закреплено",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier
+                            .size(16.dp)
+                            .graphicsLayer(rotationZ = 45f)
                     )
                 }
                 if (conversation.isMuted) {
@@ -1160,6 +1299,30 @@ fun ConversationItem(
                         text = typingStatus,
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                } else if (!draftText.isNullOrBlank()) {
+                    Text(
+                        text = buildAnnotatedString {
+                            withStyle(
+                                SpanStyle(
+                                    color = MaterialTheme.colorScheme.error,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            ) {
+                                append("Черновик: ")
+                            }
+                            withStyle(
+                                SpanStyle(
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            ) {
+                                append(draftText)
+                            }
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
@@ -1217,7 +1380,7 @@ fun ConversationItem(
                     )
                 }
                 Spacer(modifier = Modifier.width(6.dp))
-                if (conversation.isLastMessageOutgoing) {
+                if (conversation.isLastMessageOutgoing && draftText.isNullOrBlank()) {
                     val isRead = conversation.isLastMessageRead
                     Icon(
                         imageVector = if (isRead) Icons.Default.DoneAll else Icons.Default.Done,
@@ -1261,6 +1424,31 @@ fun ConversationItem(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+            }
+        }
+        if (showDragHandle) {
+            Spacer(modifier = Modifier.width(4.dp))
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .pointerInput(conversation.peer.id) {
+                        detectDragGestures(
+                            onDragStart = { currentOnDragStart?.invoke() },
+                            onDrag = { change, dragAmount ->
+                                change.consume()
+                                currentOnDrag?.invoke(dragAmount.y)
+                            },
+                            onDragEnd = { currentOnDragEnd?.invoke() },
+                            onDragCancel = { currentOnDragEnd?.invoke() }
+                        )
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Default.DragHandle,
+                    contentDescription = "Переместить",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
     }
@@ -1549,7 +1737,7 @@ fun UserListItem(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                if (user.verified || com.deliriousvoid.openvkmatcha.Constants.CUSTOM_VERIFIED_IDS.contains(user.id)) {
+                if (user.verified || Constants.isCustomVerified(user.id)) {
                     Spacer(modifier = Modifier.width(4.dp))
                     VerifiedBadge(userId = user.id, isVerified = user.verified)
                 }
@@ -1738,10 +1926,10 @@ fun VerifiedBadge(
     modifier: Modifier = Modifier,
     size: Dp = 16.dp,
 ) {
-    val isCustom = Constants.CUSTOM_VERIFIED_IDS.contains(userId)
+    val isCustom = Constants.isCustomVerified(userId)
     if (isCustom || isVerified) {
         val extraColors = LocalExtraColors.current
-        val badgeColor = if (isVerified) extraColors.blueTick else extraColors.greenTick
+        val badgeColor = if (isCustom) extraColors.greenTick else extraColors.blueTick
         
         Icon(
             imageVector = Icons.Default.Verified,
@@ -2162,20 +2350,21 @@ fun GroupMembershipIcon(
     onToggle: (com.deliriousvoid.openvkmatcha.data.model.UserProfile) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val isEvent = group.groupType == "event"
     if (group.isMember) {
         IconButton(onClick = { onToggle(group) }, modifier = modifier) {
             Icon(
-                imageVector = Icons.Default.GroupRemove,
-                contentDescription = matchaStringResource(R.string.action_leave_group),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                imageVector = if (isEvent) Icons.Default.EventAvailable else Icons.Default.GroupRemove,
+                contentDescription = if (isEvent) matchaStringResource(R.string.action_leave_event) else matchaStringResource(R.string.action_leave_group),
+                tint = if (isEvent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
     } else {
         IconButton(onClick = { onToggle(group) }, modifier = modifier) {
             Icon(
-                imageVector = Icons.Default.GroupAdd,
-                contentDescription = matchaStringResource(R.string.action_join_group),
-                tint = MaterialTheme.colorScheme.primary
+                imageVector = if (isEvent) Icons.Default.EventBusy else Icons.Default.GroupAdd,
+                contentDescription = if (isEvent) matchaStringResource(R.string.action_attend_event) else matchaStringResource(R.string.action_join_group),
+                tint = if (isEvent) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary
             )
         }
     }

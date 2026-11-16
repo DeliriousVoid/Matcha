@@ -61,6 +61,7 @@
                 <data android:pathPrefix="/playlist" />
                 <!-- Messages -->
                 <data android:pathPrefix="/im" />
+                <data android:pathPrefix="/join" />
             </intent-filter>
 
             <intent-filter>

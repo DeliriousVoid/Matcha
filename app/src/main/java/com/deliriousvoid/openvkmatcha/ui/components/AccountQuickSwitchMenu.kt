@@ -25,6 +25,7 @@ import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import coil.compose.AsyncImage
+import com.deliriousvoid.openvkmatcha.Constants
 import com.deliriousvoid.openvkmatcha.R
 import com.deliriousvoid.openvkmatcha.data.security.AccountManager
 import com.deliriousvoid.openvkmatcha.ui.util.matchaStringResource
@@ -39,7 +40,7 @@ class AboveAnchorPositionProvider(
         layoutDirection: LayoutDirection,
         popupContentSize: IntSize
     ): IntOffset {
-        val x = (anchorBounds.right - popupContentSize.width + xOffsetPx)
+        val x = (anchorBounds.left + (anchorBounds.width - popupContentSize.width) / 2 + xOffsetPx)
             .coerceIn(0, (windowSize.width - popupContentSize.width).coerceAtLeast(0))
         val y = (anchorBounds.top - popupContentSize.height + yOffsetPx)
             .coerceIn(0, (windowSize.height - popupContentSize.height).coerceAtLeast(0))
@@ -165,14 +166,26 @@ fun AccountQuickSwitchMenu(
                         }
                         Spacer(modifier = Modifier.width(14.dp))
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = account.fullName,
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = account.fullName,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                    color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                                val userId = account.userId.toIntOrNull() ?: 0
+                                if (account.isVerified || Constants.isCustomVerified(userId)) {
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    VerifiedBadge(
+                                        userId = userId,
+                                        isVerified = account.isVerified,
+                                        size = 14.dp
+                                    )
+                                }
+                            }
                         }
                     }
                 }

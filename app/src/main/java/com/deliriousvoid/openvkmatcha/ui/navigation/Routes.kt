@@ -21,6 +21,7 @@ object Routes {
     const val SETTINGS_APPEARANCE = "settings/appearance"
     const val SETTINGS_LANGUAGE = "settings/language"
     const val SETTINGS_MUSIC = "settings/music"
+    const val SETTINGS_CHATS = "settings/chats"
     const val SETTINGS_IGNORED = "settings/ignored"
     const val SETTINGS_DEVELOPER = "settings/developer"
     const val SETTINGS_MATCHA = "settings/matcha"
@@ -32,12 +33,14 @@ object Routes {
     const val CHAT = "chat/{peerId}?title={title}"
     const val CHAT_INFO = "chat_info/{peerId}"
     const val CREATE_CHAT = "create_chat"
+    const val JOIN_CHAT = "join_chat?link={link}"
     const val PLAYLIST_DETAILS = "playlist/{ownerId}/{playlistId}?title={title}"
     const val LISTENBRAINZ_PLAYLIST = "listenbrainz_playlist/{mbid}?title={title}&thumbUrl={thumbUrl}"
     const val PROFILE = "profile/{id}"
     const val EXPLORE = "explore"
     const val SEARCH = "search"
     const val MUSIC_SEARCH = "music_search"
+    const val ARCHIVE = "archive"
     const val TWO_FACTOR = "two_factor/{username}/{password}/{instance}"
     const val TRANSFER = "transfer"
     const val VIDEOS = "videos/{userId}"
@@ -98,6 +101,7 @@ object Routes {
 
     fun chatInfoRoute(peerId: Int): String = "chat_info/$peerId"
     fun createChatRoute(): String = "create_chat"
+    fun joinChatRoute(link: String): String = "join_chat?link=${Uri.encode(link)}"
 
     fun playlistRoute(ownerId: Int, playlistId: Int, title: String): String {
         val encodedTitle = Uri.encode(title)

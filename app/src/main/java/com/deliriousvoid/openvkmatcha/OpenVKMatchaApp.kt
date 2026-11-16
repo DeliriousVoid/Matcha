@@ -160,6 +160,7 @@ class OpenVKMatchaApp : Application(), ImageLoaderFactory {
         themeManager = ThemeManager(this)
         accountManager = AccountManager(this)
         api = OpenVKApi(tokenManager)
+        com.deliriousvoid.openvkmatcha.data.db.AppDatabase.getInstance(this)
         val chatCacheManager = com.deliriousvoid.openvkmatcha.data.cache.ChatCacheManager(this)
         authRepository = AuthRepository(api)
         feedRepository = FeedRepository(api)

@@ -91,6 +91,17 @@ object AppEvents {
         _shouldOpenFullPlayer.value = false
     }
 
+    private val _openBirthdaysTrigger = MutableStateFlow(false)
+    val openBirthdaysTrigger = _openBirthdaysTrigger.asStateFlow()
+
+    fun triggerOpenBirthdays() {
+        _openBirthdaysTrigger.value = true
+    }
+
+    fun consumeOpenBirthdaysTrigger() {
+        _openBirthdaysTrigger.value = false
+    }
+
     private val _conversationMuteEvents = MutableSharedFlow<Pair<Int, Boolean>>(extraBufferCapacity = 10)
     val conversationMuteEvents = _conversationMuteEvents.asSharedFlow()
 
@@ -124,6 +135,9 @@ object AppEvents {
     private val _isTopBarTransparent = MutableStateFlow(false)
     val isTopBarTransparent = _isTopBarTransparent.asStateFlow()
 
+    private val _topBarTranslationX = MutableStateFlow(0f)
+    val topBarTranslationX = _topBarTranslationX.asStateFlow()
+
     private val _searchQuery = MutableStateFlow("")
     val searchQuery = _searchQuery.asStateFlow()
 
@@ -151,6 +165,10 @@ object AppEvents {
 
     fun setTopBarTransparent(transparent: Boolean) {
         _isTopBarTransparent.value = transparent
+    }
+
+    fun setTopBarTranslationX(translationX: Float) {
+        _topBarTranslationX.value = translationX
     }
 
     fun setSearchQuery(query: String) {

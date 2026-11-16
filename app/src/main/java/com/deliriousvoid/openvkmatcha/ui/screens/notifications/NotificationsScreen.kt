@@ -177,7 +177,7 @@ fun NotificationItem(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                if (notification.authorVerified || com.deliriousvoid.openvkmatcha.Constants.CUSTOM_VERIFIED_IDS.contains(notification.authorId)) {
+                if (notification.authorVerified || com.deliriousvoid.openvkmatcha.Constants.isCustomVerified(notification.authorId)) {
                     Spacer(modifier = Modifier.width(4.dp))
                     VerifiedBadge(userId = notification.authorId, isVerified = notification.authorVerified)
                 }

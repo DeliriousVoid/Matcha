@@ -4,6 +4,7 @@ import com.deliriousvoid.openvkmatcha.OpenVKMatchaApp
 import com.deliriousvoid.openvkmatcha.R
 import com.deliriousvoid.openvkmatcha.data.model.*
 import com.deliriousvoid.openvkmatcha.util.MLog
+import com.deliriousvoid.openvkmatcha.util.StringUtils
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
@@ -80,6 +81,7 @@ object JsonParsers {
         val counters = json.optJSONObject("counters")
         val cropPhoto = json.optJSONObject("crop_photo")
         val photoFromCrop = cropPhoto?.optJSONObject("photo")?.optJSONArray("sizes")?.let { largestPhotoUrl(it) }
+        val rawJsonStr = try { json.toString(2) } catch (_: Exception) { json.toString() }
 
         return UserProfile(
             id = json.optInt("id"),
@@ -110,6 +112,8 @@ object JsonParsers {
             blacklistedByMe = json.optBool("blacklisted_by_me", false),
             isIgnored = json.optBool("is_ignored", false),
             canPost = json.optBool("can_post", true),
+            isClosed = json.optBool("is_closed", false) || json.optInt("is_closed", 0) != 0,
+            canAccessClosed = json.optBool("can_access_closed", !(json.optBool("is_closed", false) || json.optInt("is_closed", 0) != 0)),
 
             // Extended
             bdate = json.optStringClean("bdate"),
@@ -140,6 +144,7 @@ object JsonParsers {
             nickname = json.optStringClean("nickname"),
             lastSeen = json.optJSONObject("last_seen")?.let { parseLastSeen(it) },
             mobileOnline = json.optBool("online_mobile", false),
+            rawJson = rawJsonStr
         )
     }
 
@@ -152,6 +157,7 @@ object JsonParsers {
 
     fun parseGroup(json: JSONObject): UserProfile {
         val counters = json.optJSONObject("counters") ?: json.optJSONObject("correct_counters")
+        val rawJsonStr = try { json.toString(2) } catch (_: Exception) { json.toString() }
         
         val photos = counters?.optInt("photos") ?: json.optInt("photos_count") ?: 0
         val albums = counters?.optInt("albums") ?: json.optInt("albums_count") ?: 0
@@ -159,6 +165,11 @@ object JsonParsers {
         val topics = counters?.optInt("topics") ?: json.optInt("topics_count") ?: 0
         val videos = counters?.optInt("videos") ?: json.optInt("videos_count") ?: 0
         val docs = counters?.optInt("docs") ?: json.optInt("docs_count") ?: 0
+
+        val isClosedGroup = json.optBool("is_closed", false) || json.optInt("is_closed", 0) != 0
+        val isMemberGroup = json.optBool("is_member", false)
+        val isAdminGroup = json.optBool("is_admin", false)
+        val canAccessClosedGroup = !isClosedGroup || isMemberGroup || isAdminGroup
 
         return UserProfile(
             id = -json.optInt("id").let { if (it > 0) it else -it }, // Force negative
@@ -182,13 +193,16 @@ object JsonParsers {
             topicsCount = topics,
             about = json.optStringClean("description") ?: "",
             isGroup = true,
-            isMember = json.optBool("is_member", false),
-            isAdmin = json.optBool("is_admin", false),
+            isMember = isMemberGroup,
+            isAdmin = isAdminGroup,
             adminLevel = json.optInt("admin_level", 0),
             isIgnored = json.optBool("is_ignored", false),
             canPost = json.optBool("can_post", false),
+            isClosed = isClosedGroup,
+            canAccessClosed = canAccessClosedGroup,
             site = json.optStringClean("site"),
-            groupType = json.optString("type")
+            groupType = json.optString("type"),
+            rawJson = rawJsonStr
         )
     }
 
@@ -208,6 +222,55 @@ object JsonParsers {
     fun parseUsers(response: JSONObject): List<UserProfile> {
         val array = getResponseItems(response)
         return (0 until array.length()).map { parseUser(array.getJSONObject(it)) }
+    }
+
+    fun parseLikers(response: JSONObject): Pair<List<UserProfile>, Int> {
+        val responseObj = getResponseObject(response)
+        val count = responseObj.optInt("count", 0)
+        val itemsArray = responseObj.optJSONArray("items") ?: JSONArray()
+
+        val profilesMap = mutableMapOf<Int, UserProfile>()
+        responseObj.optJSONArray("profiles")?.let { profilesArray ->
+            for (i in 0 until profilesArray.length()) {
+                val user = parseUser(profilesArray.getJSONObject(i))
+                profilesMap[user.id] = user
+            }
+        }
+        responseObj.optJSONArray("groups")?.let { groupsArray ->
+            for (i in 0 until groupsArray.length()) {
+                val group = parseGroup(groupsArray.getJSONObject(i))
+                profilesMap[group.id] = group
+            }
+        }
+
+        val result = mutableListOf<UserProfile>()
+        for (i in 0 until itemsArray.length()) {
+            val item = itemsArray.opt(i)
+            when (item) {
+                is JSONObject -> {
+                    if (item.has("first_name") || item.has("last_name")) {
+                        result.add(parseUser(item))
+                    } else if (item.has("name") || item.optInt("id") < 0) {
+                        result.add(parseGroup(item))
+                    } else {
+                        val id = item.optInt("id")
+                        profilesMap[id]?.let { result.add(it) } ?: result.add(parseUser(item))
+                    }
+                }
+                is Int -> {
+                    profilesMap[item]?.let { result.add(it) }
+                }
+                is Long -> {
+                    profilesMap[item.toInt()]?.let { result.add(it) }
+                }
+            }
+        }
+
+        if (result.isEmpty() && profilesMap.isNotEmpty()) {
+            result.addAll(profilesMap.values)
+        }
+
+        return Pair(result, if (count > 0) count else result.size)
     }
 
     fun parseCurrentUser(response: JSONObject): UserProfile {
@@ -256,6 +319,8 @@ object JsonParsers {
             val likes = postData.optJSONObject("likes")
             val comments = postData.optJSONObject("comments")
             val reposts = postData.optJSONObject("reposts")
+            val views = postData.optJSONObject("views")
+            val viewsCount = views?.optInt("count", 0) ?: postData.optInt("views", 0)
             val attachmentsArray = postData.optJSONArray("attachments")
             val copyHistoryArray = postData.optJSONArray("copy_history")
             
@@ -292,6 +357,7 @@ object JsonParsers {
                     likeCount = likes?.optInt("count", 0) ?: 0,
                     commentCount = comments?.optInt("count", 0) ?: 0,
                     repostCount = reposts?.optInt("count", 0) ?: 0,
+                    viewsCount = viewsCount,
                     isLiked = likes?.optBool("user_likes", false) ?: false,
                     isPinned = postData.optBool("is_pinned", false),
                     isNsfw = postData.optBool("explicit", false) || 
@@ -309,7 +375,10 @@ object JsonParsers {
                     geo = geo,
                     canEdit = postData.optBool("can_edit", false),
                     canDelete = postData.optBool("can_delete", false),
-                    canPin = postData.optBool("can_pin", false)
+                    canPin = postData.optBool("can_pin", false),
+                    isArchived = postData.optBool("is_archived", false) || postData.optBool("archived", false),
+                    canArchive = postData.optBool("can_archive", false),
+                    rawJson = try { postData.toString(2) } catch (e: Exception) { postData.toString() }
                 )
             )
         }
@@ -541,6 +610,23 @@ object JsonParsers {
             ?.takeIf { it.isNotBlank() }
 
         val contentPreview = when {
+            msgObj.has("action") && (
+                msgObj.optJSONObject("action")?.optString("type")?.let {
+                    it.contains("money", ignoreCase = true) || it.contains("transfer", ignoreCase = true) || it.contains("vote", ignoreCase = true) || it.contains("point", ignoreCase = true)
+                } == true ||
+                msgObj.optString("action").let {
+                    it.contains("money", ignoreCase = true) || it.contains("transfer", ignoreCase = true) || it.contains("vote", ignoreCase = true) || it.contains("point", ignoreCase = true)
+                } ||
+                msgObj.optStringClean("action_text")?.let {
+                    it.contains("голос", ignoreCase = true) || it.contains("перевод", ignoreCase = true)
+                } == true
+            ) -> {
+                msgObj.optStringClean("action_text")
+                    ?: msgObj.optJSONObject("action")?.optStringClean("text")
+                    ?: msgObj.optJSONObject("action")?.optStringClean("message")
+                    ?: rawText
+                    ?: "[Перевод голосов]"
+            }
             !rawText.isNullOrBlank() -> rawText
             msgObj.optJSONArray("fwd_messages")?.let { it.length() > 0 } == true -> "[Пересланное сообщение]"
             msgObj.has("action") -> {
@@ -567,8 +653,8 @@ object JsonParsers {
                         val label = when (type) {
                             "photo" -> "Фотография"
                             "video" -> "Видео"
-                            "audio" -> {
-                                val audioData = att?.optJSONObject("audio")
+                            "audio", "audio_message", "voice" -> {
+                                val audioData = att?.optJSONObject("audio") ?: att?.optJSONObject("audio_message") ?: att?.optJSONObject("voice")
                                 val artist = audioData?.optStringClean("artist") ?: ""
                                 val title = audioData?.optStringClean("title") ?: ""
                                 when {
@@ -583,6 +669,7 @@ object JsonParsers {
                             "poll" -> "[Опрос]"
                             "sticker" -> "Стикер"
                             "gift" -> "[Подарок]"
+                            "money_transfer", "money_transfer_accepted", "votes_transfer" -> "[Перевод голосов]"
                             "link" -> "[Ссылка]"
                             else -> "[Вложение]"
                         }
@@ -693,7 +780,8 @@ object JsonParsers {
                     photo = user?.avatar ?: "",
                     online = user?.online ?: false,
                     mobileOnline = user?.mobileOnline ?: false,
-                    verified = user?.verified ?: false
+                    verified = user?.verified ?: false,
+                    lastSeen = user?.lastSeen
                 )
             }
         }
@@ -713,6 +801,18 @@ object JsonParsers {
         return ParsedHistory(messages, authors)
     }
 
+    fun parseSingleMessageItem(msg: JSONObject, peerId: Int): ChatMessage {
+        return parseMessageItem(msg, peerId)
+    }
+
+    fun parseProfilesAndGroups(response: JSONObject): Map<Int, AuthorInfo> {
+        val responseObj = getResponseObject(response)
+        val authors = mutableMapOf<Int, AuthorInfo>()
+        responseObj.optJSONArray("profiles")?.let { authors.putAll(parseProfileMap(it)) }
+        responseObj.optJSONArray("groups")?.let { authors.putAll(parseGroupMap(it)) }
+        return authors
+    }
+
     private fun parseMessageItem(msg: JSONObject, peerId: Int): ChatMessage {
         val attachments = mutableListOf<MessageAttachment>()
         msg.optJSONArray("attachments")?.let { array ->
@@ -722,33 +822,115 @@ object JsonParsers {
         }
 
         val directStickerObj = msg.optJSONObject("sticker")
-        if (directStickerObj != null && attachments.none { it is MessageAttachment.Sticker }) {
-            val stickerId = directStickerObj.optInt("id", directStickerObj.optInt("sticker_id"))
-            val productId = directStickerObj.optInt("product_id")
-            val images = directStickerObj.optJSONArray("images") ?: directStickerObj.optJSONArray("images_with_background")
+        val rootStickerId = msg.optInt("sticker_id", 0).takeIf { it > 0 }
+            ?: directStickerObj?.optInt("id", directStickerObj.optInt("sticker_id", 0))?.takeIf { it > 0 }
+
+        if (rootStickerId != null && attachments.none { it is MessageAttachment.Sticker }) {
+            val productId = directStickerObj?.optInt("product_id") ?: 0
+            val images = directStickerObj?.optJSONArray("images") ?: directStickerObj?.optJSONArray("images_with_background")
             val url = largestPhotoUrl(images)
-                ?: directStickerObj.optUrl("photo_512")
-                ?: directStickerObj.optUrl("photo_256")
-                ?: directStickerObj.optUrl("photo_128")
-                ?: directStickerObj.optUrl("photo_64")
-                ?: directStickerObj.optUrl("url")
+                ?: directStickerObj?.optUrl("photo_512")
+                ?: directStickerObj?.optUrl("photo_256")
+                ?: directStickerObj?.optUrl("photo_128")
+                ?: directStickerObj?.optUrl("photo_64")
+                ?: directStickerObj?.optUrl("url")
                 ?: ""
-            if (url.isNotBlank()) {
-                attachments.add(
-                    MessageAttachment.Sticker(
-                        id = stickerId,
-                        productId = productId,
-                        url = url,
-                        width = directStickerObj.optInt("width", 256),
-                        height = directStickerObj.optInt("height", 256)
-                    )
+            attachments.add(
+                MessageAttachment.Sticker(
+                    id = rootStickerId,
+                    productId = productId,
+                    url = url,
+                    width = directStickerObj?.optInt("width", 256) ?: 256,
+                    height = directStickerObj?.optInt("height", 256) ?: 256
                 )
-            }
+            )
         }
 
         val actionObj = msg.optJSONObject("action")
         val actionType = actionObj?.optStringClean("type") ?: msg.optStringClean("action")
-        val action = if (!actionType.isNullOrBlank()) {
+        val actionTextRaw = actionObj?.optStringClean("text")
+            ?: actionObj?.optStringClean("message")
+            ?: msg.optStringClean("action_text")
+            ?: ""
+
+        val finalAttachments = attachments.toMutableList()
+        val hasAction = msg.has("action") || msg.has("action_mid") || !actionType.isNullOrBlank()
+
+        val isMoneyTransferAction = hasAction && (!actionType.isNullOrBlank() && (
+            actionType.contains("money", ignoreCase = true) ||
+            actionType.contains("transfer", ignoreCase = true) ||
+            actionType.contains("vote", ignoreCase = true) ||
+            actionType.contains("point", ignoreCase = true)
+        ) || (msg.has("action_text") && msg.optStringClean("action_text")?.let {
+            it.contains("голос", ignoreCase = true) || it.contains("перевод", ignoreCase = true)
+        } == true))
+
+        val isMoneyTransfer = isMoneyTransferAction || finalAttachments.any { it is MessageAttachment.MoneyTransfer }
+
+        fun isSystemHeader(t: String?): Boolean {
+            if (t.isNullOrBlank()) return false
+            val trim = t.trim()
+            return Regex(""".*(?:перев[её]л|переда|отправ)[аил]*\s+вам\s+\d+\s+голос.*""", RegexOption.IGNORE_CASE).matches(trim)
+        }
+
+        if (isMoneyTransfer) {
+            val existingTransfer = finalAttachments.filterIsInstance<MessageAttachment.MoneyTransfer>().firstOrNull()
+
+            var amount = existingTransfer?.amount ?: 0
+            if (amount == 0) {
+                amount = actionObj?.optInt("amount")?.takeIf { it > 0 }
+                    ?: actionObj?.optInt("votes")?.takeIf { it > 0 }
+                    ?: actionObj?.optJSONObject("amount")?.optInt("value")?.takeIf { it > 0 }
+                    ?: msg.optInt("amount").takeIf { it > 0 }
+                    ?: msg.optInt("votes").takeIf { it > 0 }
+                    ?: 0
+            }
+            if (amount == 0) {
+                val textToScan = "$actionTextRaw ${msg.optStringClean("text") ?: ""}"
+                val matchWithGolos = Regex("""(\d+)\s*(?:голос|голосов|голоса)""", RegexOption.IGNORE_CASE).find(textToScan)
+                if (matchWithGolos != null) {
+                    amount = matchWithGolos.groupValues[1].toIntOrNull() ?: 0
+                } else {
+                    val matchAnyDigit = Regex("""(\d+)""").find(textToScan)
+                    if (matchAnyDigit != null) {
+                        amount = matchAnyDigit.groupValues[1].toIntOrNull() ?: 0
+                    }
+                }
+            }
+
+            var note: String? = existingTransfer?.message
+            if (isSystemHeader(note)) note = null
+
+            if (note.isNullOrBlank()) {
+                val candidate1 = actionObj?.optStringClean("message")
+                val candidate2 = actionObj?.optStringClean("comment")
+                val candidate3 = msg.optStringClean("text")
+                val candidate4 = actionObj?.optStringClean("text")
+
+                note = when {
+                    !candidate1.isNullOrBlank() && !isSystemHeader(candidate1) -> candidate1
+                    !candidate2.isNullOrBlank() && !isSystemHeader(candidate2) -> candidate2
+                    !candidate3.isNullOrBlank() && !isSystemHeader(candidate3) -> candidate3
+                    !candidate4.isNullOrBlank() && !isSystemHeader(candidate4) -> candidate4
+                    else -> null
+                }
+            }
+
+            val amountText = existingTransfer?.amountText
+                ?: if (amount > 0) "$amount ${StringUtils.getGolosString(amount)}" else null
+
+            finalAttachments.removeAll { it is MessageAttachment.MoneyTransfer }
+            finalAttachments.add(
+                MessageAttachment.MoneyTransfer(
+                    id = existingTransfer?.id ?: actionObj?.optInt("id") ?: msg.optInt("id"),
+                    amount = amount,
+                    amountText = amountText,
+                    message = note
+                )
+            )
+        }
+
+        val action = if (isMoneyTransfer) null else if (!actionType.isNullOrBlank()) {
             val memberId = if (actionObj?.has("member_id") == true) {
                 actionObj.optInt("member_id")
             } else if (msg.has("action_mid")) {
@@ -767,11 +949,23 @@ object JsonParsers {
             )
         } else null
 
+        val rawMessageText = msg.optStringClean("text") ?: ""
+        val cleanMessageText = if (isMoneyTransfer) {
+            val transferAtt = finalAttachments.filterIsInstance<MessageAttachment.MoneyTransfer>().firstOrNull()
+            if (rawMessageText.isBlank() || rawMessageText == transferAtt?.message || isSystemHeader(rawMessageText)) {
+                ""
+            } else {
+                rawMessageText
+            }
+        } else {
+            rawMessageText
+        }
+
         return ChatMessage(
             id = msg.optInt("id"),
             peerId = peerId,
-            fromId = msg.optInt("from_id"),
-            text = msg.optStringClean("text") ?: "",
+            fromId = msg.optInt("from_id").takeIf { it != 0 } ?: msg.optInt("user_id").takeIf { it != 0 } ?: msg.optInt("author_id", 0),
+            text = cleanMessageText,
             date = msg.optLong("date"),
             isOutgoing = msg.optInt("out", 0) == 1,
             isRead = msg.optInt("read_state", 0) == 1,
@@ -784,55 +978,107 @@ object JsonParsers {
             isPinned = msg.optBool("is_pinned", false),
             isImportant = msg.optBool("important", false),
             isDeleted = msg.optBool("is_deleted", false) || msg.optInt("deleted", 0) == 1,
-            attachments = attachments,
+            attachments = finalAttachments,
             replyMessage = msg.optJSONObject("reply_message")?.let { parseMessageItem(it, peerId) },
             fwdMessages = msg.optJSONArray("fwd_messages")?.let { array ->
                 (0 until array.length()).map { parseMessageItem(array.getJSONObject(it), peerId) }
             } ?: emptyList(),
-            stickerId = msg.optJSONObject("sticker")?.optInt("id"),
+            stickerId = rootStickerId ?: finalAttachments.filterIsInstance<MessageAttachment.Sticker>().firstOrNull()?.id,
             action = action,
+            rawJson = try { msg.toString(2) } catch (e: Exception) { msg.toString() },
+            conversationMessageId = msg.optInt("conversation_message_id", 0).takeIf { it > 0 }
+                ?: msg.optInt("local_id", 0).takeIf { it > 0 },
         )
     }
 
     private fun parseAttachment(json: JSONObject): MessageAttachment? {
         val type = json.optString("type")
-        val data = json.optJSONObject(type) ?: return null
+        val data = json.optJSONObject(type) ?: json
 
         return when (type) {
-            "photo" -> MessageAttachment.Photo(
-                id = data.optInt("id"),
-                ownerId = data.optInt("owner_id"),
-                url = largestPhotoUrl(data.optJSONArray("sizes")) ?: "",
-                width = data.optInt("width"),
-                height = data.optInt("height"),
-                accessKey = data.optString("access_key")
-            )
+            "photo", "graffiti" -> {
+                val previewPhoto = data.optJSONObject("preview")?.optJSONObject("photo")
+                val url = largestPhotoUrl(previewPhoto?.optJSONArray("sizes"))
+                    ?: largestPhotoUrl(data.optJSONArray("sizes"))
+                    ?: data.optJSONObject("preview")?.optJSONObject("graffiti")?.optUrl("src")
+                    ?: data.optUrl("photo_1280")
+                    ?: data.optUrl("photo_807")
+                    ?: data.optUrl("photo_604")
+                    ?: data.optUrl("photo_130")
+                    ?: data.optUrl("photo_75")
+                    ?: data.optUrl("photo_256")
+                    ?: data.optUrl("photo_512")
+                    ?: data.optUrl("src")
+                    ?: data.optUrl("url")
+                    ?: json.optUrl("url")
+                    ?: ""
+                MessageAttachment.Photo(
+                    id = data.optInt("id"),
+                    ownerId = data.optInt("owner_id"),
+                    url = url,
+                    width = data.optInt("width"),
+                    height = data.optInt("height"),
+                    accessKey = data.optString("access_key")
+                )
+            }
             "video" -> MessageAttachment.Video(
                 id = data.optInt("id"),
                 ownerId = data.optInt("owner_id"),
                 title = data.optStringClean("title") ?: "",
                 duration = data.optInt("duration"),
-                thumbnailUrl = largestPhotoUrl(data.optJSONArray("image") ?: data.optJSONArray("sizes")),
+                thumbnailUrl = largestPhotoUrl(data.optJSONArray("image") ?: data.optJSONArray("sizes"))
+                    ?: data.optUrl("photo_320")
+                    ?: data.optUrl("photo_640")
+                    ?: json.optUrl("photo_320")
+                    ?: json.optUrl("photo_640"),
                 accessKey = data.optString("access_key")
             )
-            "audio" -> MessageAttachment.Audio(
-                id = data.optInt("id"),
-                ownerId = data.optInt("owner_id"),
-                artist = data.optStringClean("artist") ?: "",
-                title = data.optStringClean("title") ?: "",
-                duration = data.optInt("duration"),
-                url = data.optUrl("url")
-            )
-            "doc" -> MessageAttachment.Doc(
-                id = data.optInt("id"),
-                ownerId = data.optInt("owner_id"),
-                title = data.optStringClean("title") ?: "",
-                size = data.optInt("size"),
-                ext = data.optString("ext"),
-                url = data.optUrl("url"),
-                previewUrl = data.optJSONObject("preview")?.optJSONObject("photo")?.let { largestPhotoUrl(it.optJSONArray("sizes")) },
-                previewGifUrl = data.optJSONObject("preview")?.optJSONObject("video")?.optUrl("src")
-            )
+            "audio", "audio_message", "voice" -> {
+                val audioObj = data.optJSONObject("audio") ?: data.optJSONObject("audio_message") ?: data.optJSONObject("voice") ?: data
+                val url = audioObj.optUrl("url")
+                    ?: audioObj.optUrl("link_mp3")
+                    ?: audioObj.optUrl("link_ogg")
+                    ?: json.optUrl("url")
+                    ?: json.optUrl("link_mp3")
+                    ?: json.optUrl("link_ogg")
+                val artist = audioObj.optStringClean("artist") ?: "Аудиозапись"
+                val title = audioObj.optStringClean("title") ?: "Аудиозапись"
+                MessageAttachment.Audio(
+                    id = audioObj.optInt("id"),
+                    ownerId = audioObj.optInt("owner_id"),
+                    artist = artist,
+                    title = title,
+                    duration = audioObj.optInt("duration"),
+                    url = url.takeIf { !it.isNullOrBlank() }
+                )
+            }
+            "doc" -> {
+                val ext = data.optString("ext").lowercase()
+                val docType = data.optInt("type", 0)
+                if (docType == 5 || ext in listOf("mp3", "ogg", "wav", "m4a", "aac")) {
+                    val title = data.optStringClean("title") ?: "Аудиозапись"
+                    MessageAttachment.Audio(
+                        id = data.optInt("id"),
+                        ownerId = data.optInt("owner_id"),
+                        artist = "Аудиозапись",
+                        title = title,
+                        duration = data.optInt("duration"),
+                        url = data.optUrl("url") ?: json.optUrl("url")
+                    )
+                } else {
+                    MessageAttachment.Doc(
+                        id = data.optInt("id"),
+                        ownerId = data.optInt("owner_id"),
+                        title = data.optStringClean("title") ?: "",
+                        size = data.optInt("size"),
+                        ext = data.optString("ext"),
+                        url = data.optUrl("url"),
+                        previewUrl = data.optJSONObject("preview")?.optJSONObject("photo")?.let { largestPhotoUrl(it.optJSONArray("sizes")) }
+                            ?: data.optJSONObject("preview")?.optJSONObject("graffiti")?.optUrl("src"),
+                        previewGifUrl = data.optJSONObject("preview")?.optJSONObject("video")?.optUrl("src")
+                    )
+                }
+            }
             "wall" -> {
                 val wallAttachments = mutableListOf<MessageAttachment>()
                 data.optJSONArray("attachments")?.let { array ->
@@ -848,20 +1094,30 @@ object JsonParsers {
                     attachments = wallAttachments
                 )
             }
-            "sticker" -> MessageAttachment.Sticker(
-                id = data.optInt("id") ?: data.optInt("sticker_id"),
-                productId = data.optInt("product_id"),
-                url = largestPhotoUrl(data.optJSONArray("images"))
-                    ?: largestPhotoUrl(data.optJSONArray("images_with_background"))
+            "sticker" -> {
+                val stickerId = data.optInt("id").takeIf { it > 0 }
+                    ?: data.optInt("sticker_id").takeIf { it > 0 }
+                    ?: json.optInt("sticker_id")
+                val productId = data.optInt("product_id")
+                val images = data.optJSONArray("images") ?: data.optJSONArray("images_with_background")
+                val url = largestPhotoUrl(images)
                     ?: data.optUrl("photo_512")
                     ?: data.optUrl("photo_256")
                     ?: data.optUrl("photo_128")
                     ?: data.optUrl("photo_64")
                     ?: data.optUrl("url")
-                    ?: "",
-                width = data.optInt("width", 256),
-                height = data.optInt("height", 256)
-            )
+                    ?: data.optUrl("photo_352")
+                    ?: json.optUrl("photo_256")
+                    ?: json.optUrl("url")
+                    ?: ""
+                MessageAttachment.Sticker(
+                    id = stickerId,
+                    productId = productId,
+                    url = url,
+                    width = data.optInt("width", 256),
+                    height = data.optInt("height", 256)
+                )
+            }
             "gift" -> {
                 val giftObj = data.optJSONObject("gift") ?: data
                 val giftId = giftObj.optInt("id").takeIf { it != 0 } ?: giftObj.optInt("gift_id")
@@ -880,6 +1136,29 @@ object JsonParsers {
                     id = giftId,
                     url = url,
                     message = giftMessage
+                )
+            }
+            "money_transfer", "money_transfer_accepted", "votes_transfer" -> {
+                val transferObj = data.optJSONObject("money_transfer") ?: data
+                val id = transferObj.optInt("id")
+                var amount = transferObj.optInt("amount")
+                if (amount == 0) {
+                    val amountObj = transferObj.optJSONObject("amount")
+                    amount = amountObj?.optInt("value") ?: amountObj?.optInt("amount") ?: 0
+                }
+                if (amount == 0) {
+                    amount = transferObj.optInt("votes")
+                }
+                val amountText = transferObj.optStringClean("amount_text")
+                    ?: transferObj.optJSONObject("amount")?.optStringClean("text")
+                val message = transferObj.optStringClean("comment")
+                    ?: transferObj.optStringClean("message")
+                    ?: transferObj.optStringClean("text")
+                MessageAttachment.MoneyTransfer(
+                    id = id,
+                    amount = amount,
+                    amountText = amountText,
+                    message = message
                 )
             }
             "link" -> MessageAttachment.Link(
@@ -1003,6 +1282,14 @@ object JsonParsers {
                     ?: "Пользователь $id"
             }
 
+            val lastSeenObj = p.optJSONObject("last_seen")
+            val lastSeen = if (lastSeenObj != null) {
+                LastSeen(
+                    platform = lastSeenObj.optInt("platform"),
+                    time = lastSeenObj.optLong("time")
+                )
+            } else null
+
             map[id] = AuthorInfo(
                 id = id,
                 name = name,
@@ -1010,6 +1297,7 @@ object JsonParsers {
                 verified = p.optBool("verified", false),
                 online = p.optBool("online", false),
                 mobileOnline = p.optBool("online_mobile", false),
+                lastSeen = lastSeen,
             )
         }
         return map
@@ -1381,7 +1669,18 @@ object JsonParsers {
             val fromId = item.optInt("from_id", item.optInt("uid", item.optInt("user_id")))
             val author = resolveAuthor(fromId, profileMap, groupMap)
             val likes = item.optJSONObject("likes")
-            val attachments = parseAttachments(item.optJSONArray("attachments"))
+            val attachmentsArray = item.optJSONArray("attachments")
+                ?: item.optJSONObject("attachment")?.let { JSONArray().put(it) }
+                ?: item.optJSONObject("attachments")?.let { JSONArray().put(it) }
+            val attachments = parseAttachments(attachmentsArray)
+            val directStickerObj = item.optJSONObject("sticker")
+            val rootStickerId = item.optInt("sticker_id").takeIf { it > 0 }
+                ?: item.optInt("sticker").takeIf { it > 0 }
+                ?: directStickerObj?.optInt("id", directStickerObj.optInt("sticker_id", 0))?.takeIf { it > 0 }
+            val stickerFromRoot = if (directStickerObj != null || rootStickerId != null) {
+                parseStickerAttachment(directStickerObj ?: item, item)
+            } else null
+            val commentSticker = attachments.sticker ?: stickerFromRoot
 
             Comment(
                 id = item.optInt("id"),
@@ -1402,8 +1701,10 @@ object JsonParsers {
                 audios = attachments.audios,
                 documents = attachments.documents,
                 poll = attachments.poll,
+                sticker = commentSticker,
                 replyToComment = item.optInt("reply_to_comment").takeIf { it != 0 },
-                replyToUser = item.optInt("reply_to_user").takeIf { it != 0 }
+                replyToUser = item.optInt("reply_to_user").takeIf { it != 0 },
+                rawJson = try { item.toString(2) } catch (e: Exception) { item.toString() }
             )
         }
 
@@ -1604,14 +1905,21 @@ object JsonParsers {
             val item = items.getJSONObject(i)
             val fromId = item.optInt("from_id").takeIf { it != 0 } ?: item.optInt("uid")
             val author = resolveAuthor(fromId, profiles, groups)
-            
-            // Discussion topics can have 'attachments' or 'attachment'
             val attachmentsArray = item.optJSONArray("attachments") 
                 ?: item.optJSONObject("attachment")?.let { JSONArray().put(it) }
+                ?: item.optJSONObject("attachments")?.let { JSONArray().put(it) }
                 ?: JSONArray()
                 
             val attachments = parseAttachments(attachmentsArray)
-            
+            val directStickerObj = item.optJSONObject("sticker")
+            val rootStickerId = item.optInt("sticker_id").takeIf { it > 0 }
+                ?: item.optInt("sticker").takeIf { it > 0 }
+                ?: directStickerObj?.optInt("id", directStickerObj.optInt("sticker_id", 0))?.takeIf { it > 0 }
+            val stickerFromRoot = if (directStickerObj != null || rootStickerId != null) {
+                parseStickerAttachment(directStickerObj ?: item, item)
+            } else null
+            val commentSticker = attachments.sticker ?: stickerFromRoot
+
             // Likes can be in 'likes' object or flat
             val likesObj = item.optJSONObject("likes")
             val likeCount = likesObj?.optInt("count") 
@@ -1639,10 +1947,12 @@ object JsonParsers {
                 audios = attachments.audios,
                 documents = attachments.documents,
                 poll = attachments.poll,
+                sticker = commentSticker,
                 likeCount = likeCount,
                 isLiked = isLiked,
                 replyToComment = item.optInt("reply_to_comment").takeIf { it != 0 },
-                replyToUser = item.optInt("reply_to_user").takeIf { it != 0 }
+                replyToUser = item.optInt("reply_to_user").takeIf { it != 0 },
+                rawJson = try { item.toString(2) } catch (e: Exception) { item.toString() }
             )
         }
         
@@ -1661,8 +1971,56 @@ object JsonParsers {
         val videos: List<Video> = emptyList(),
         val audios: List<AudioTrack> = emptyList(),
         val documents: List<Document> = emptyList(),
-        val poll: Poll? = null
+        val poll: Poll? = null,
+        val sticker: MessageAttachment.Sticker? = null
     )
+
+    private fun parseStickerAttachment(data: JSONObject, json: JSONObject = data): MessageAttachment.Sticker? {
+        val stickerId = data.optInt("id").takeIf { it > 0 }
+            ?: data.optInt("sticker_id").takeIf { it > 0 }
+            ?: data.optInt("stk_id").takeIf { it > 0 }
+            ?: json.optInt("sticker_id").takeIf { it > 0 }
+            ?: json.optInt("id").takeIf { it > 0 }
+            ?: json.optInt("stk_id").takeIf { it > 0 }
+        val productId = data.optInt("product_id", json.optInt("product_id"))
+        val images = data.optJSONArray("images") ?: data.optJSONArray("images_with_background")
+            ?: json.optJSONArray("images") ?: json.optJSONArray("images_with_background")
+            ?: data.optJSONArray("sizes") ?: json.optJSONArray("sizes")
+        var url = largestPhotoUrl(images)
+            ?: data.optUrl("photo_512")
+            ?: data.optUrl("photo_256")
+            ?: data.optUrl("photo_128")
+            ?: data.optUrl("photo_64")
+            ?: data.optUrl("photo_352")
+            ?: data.optUrl("photo_max")
+            ?: data.optUrl("url")
+            ?: data.optUrl("src")
+            ?: data.optUrl("photo")
+            ?: json.optUrl("photo_512")
+            ?: json.optUrl("photo_256")
+            ?: json.optUrl("photo_128")
+            ?: json.optUrl("photo_64")
+            ?: json.optUrl("photo_352")
+            ?: json.optUrl("photo_max")
+            ?: json.optUrl("url")
+            ?: json.optUrl("src")
+            ?: json.optUrl("photo")
+            ?: ""
+
+        if (url.isBlank() && stickerId != null && stickerId > 0) {
+            url = "https://vk.com/sticker/1-$stickerId-256.png"
+        }
+
+        if (url.isBlank() && stickerId == null) return null
+
+        return MessageAttachment.Sticker(
+            id = stickerId ?: 0,
+            productId = productId,
+            url = url,
+            width = data.optInt("width", json.optInt("width", 256)),
+            height = data.optInt("height", json.optInt("height", 256))
+        )
+    }
 
     private fun parseAttachments(attachments: JSONArray?): ParsedAttachments {
         val images = mutableListOf<String>()
@@ -1670,6 +2028,7 @@ object JsonParsers {
         val audios = mutableListOf<AudioTrack>()
         val documents = mutableListOf<Document>()
         var poll: Poll? = null
+        var sticker: MessageAttachment.Sticker? = null
         if (attachments != null) {
             for (j in 0 until attachments.length()) {
                 val attachment = attachments.getJSONObject(j)
@@ -1690,6 +2049,9 @@ object JsonParsers {
                         videos.add(parseVideo(attachment))
                     } else if (attachment.has("ext") && attachment.has("size")) {
                         documents.add(parseDocument(attachment))
+                    } else if (attachment.has("sticker") || attachment.has("sticker_id") || attachment.has("stk_id")) {
+                        val stickerObj = attachment.optJSONObject("sticker") ?: attachment
+                        sticker = parseStickerAttachment(stickerObj, attachment)
                     }
                     continue
                 }
@@ -1720,10 +2082,14 @@ object JsonParsers {
                         val pollObj = attachment.optJSONObject("poll") ?: attachment
                         poll = parsePoll(pollObj)
                     }
+                    "sticker" -> {
+                        val stickerObj = attachment.optJSONObject("sticker") ?: attachment
+                        sticker = parseStickerAttachment(stickerObj, attachment)
+                    }
                 }
             }
         }
-        return ParsedAttachments(images, videos, audios, documents, poll)
+        return ParsedAttachments(images, videos, audios, documents, poll, sticker)
     }
 
     private fun parseAlbum(json: JSONObject): PhotoAlbum {

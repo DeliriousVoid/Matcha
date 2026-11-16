@@ -8,10 +8,17 @@ import com.deliriousvoid.openvkmatcha.data.model.Post
 import com.deliriousvoid.openvkmatcha.data.model.UserProfile
 import com.deliriousvoid.openvkmatcha.data.model.EditableProfileInfo
 import com.deliriousvoid.openvkmatcha.data.model.GroupSettings
+import com.deliriousvoid.openvkmatcha.data.model.OvkSettings
 import com.deliriousvoid.openvkmatcha.data.model.PhotosResponse
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.math.absoluteValue
+
+data class ExploreData(
+    val user: UserProfile,
+    val balance: Int,
+    val friends: List<UserProfile> = emptyList()
+)
 
 class ProfileRepository(private val api: OpenVKApi) {
 
@@ -25,17 +32,22 @@ class ProfileRepository(private val api: OpenVKApi) {
         ),
     ).map { JsonParsers.parseCurrentUser(it) }
 
-    suspend fun loadExploreData(): Result<Pair<UserProfile, Int>> = api.execute(
+    suspend fun loadExploreData(): Result<ExploreData> = api.execute(
         """
             var u = API.users.get({"user_ids": "0", "fields": "$userFields"});
             var b = API.account.getBalance();
-            return { "user": u[0], "balance": b.votes };
+            var f = API.friends.get({"fields": "bdate,photo_200,online,verified,status", "order": "hints", "count": 1000});
+            return { "user": u[0], "balance": b.votes, "friends": f };
         """.trimIndent()
     ).map { json ->
-        val response = json.getJSONObject("response")
-        val user = JsonParsers.parseUser(response.getJSONObject("user"))
+        val response = json.optJSONObject("response") ?: org.json.JSONObject()
+        val userJson = response.optJSONObject("user")
+            ?: throw Exception(OpenVKMatchaApp.instance.languageManager.getStringOrDefault(R.string.error_empty_response))
+        val user = JsonParsers.parseUser(userJson)
         val balance = response.optInt("balance", 0)
-        Pair(user, balance)
+        val friendsObj = response.optJSONObject("friends")
+        val friends = if (friendsObj != null) JsonParsers.parseUsers(friendsObj) else emptyList()
+        ExploreData(user = user, balance = balance, friends = friends)
     }
 
     suspend fun getProfileInfo() = api.callMethod("account.getProfileInfo")
@@ -105,31 +117,32 @@ class ProfileRepository(private val api: OpenVKApi) {
         isPost = true
     )
 
-    suspend fun loadProfileFull(idOrName: String, wallOffset: Int = 0, wallCount: Int = 20): Result<Pair<UserProfile, List<Post>>> = withContext(Dispatchers.IO) {
+    suspend fun loadProfileFull(idOrName: String, wallOffset: Int = 0, wallCount: Int = 20, filter: String = "all"): Result<Pair<UserProfile, List<Post>>> = withContext(Dispatchers.IO) {
         val id = idOrName.toIntOrNull()
         if (id != null) {
             val targetId = if (id == 0) "0" else id.toString()
             val code = if (id >= 0) {
                 """
                     var u = API.users.get({"user_ids": "$targetId", "fields": "$userFields"});
-                    var w = API.wall.get({"owner_id": u[0].id, "offset": $wallOffset, "count": $wallCount, "extended": 1, "fields": "photo_50,verified"});
+                    var w = API.wall.get({"owner_id": u[0].id, "offset": $wallOffset, "count": $wallCount, "filter": "$filter", "extended": 1, "fields": "photo_50,verified"});
                     return { "profile": u[0], "wall": w };
                 """.trimIndent()
             } else {
                 """
                     var g = API.groups.getById({"group_id": ${-id}, "fields": "status,verified,members_count,description,counters,topics,screen_name,site,photo_max,photo_400,photo_200,is_member,is_admin,admin_level,can_post,audios"});
-                    var w = API.wall.get({"owner_id": $id, "offset": $wallOffset, "count": $wallCount, "extended": 1, "fields": "photo_50,verified"});
+                    var w = API.wall.get({"owner_id": $id, "offset": $wallOffset, "count": $wallCount, "filter": "$filter", "extended": 1, "fields": "photo_50,verified"});
                     return { "profile": g[0], "wall": w };
                 """.trimIndent()
             }
 
             api.execute(code).map { json ->
-                val response = json.getJSONObject("response")
-                val profileJson = response.getJSONObject("profile")
-                val wallJson = response.getJSONObject("wall")
+                val response = json.optJSONObject("response") ?: org.json.JSONObject()
+                val profileJson = response.optJSONObject("profile")
+                    ?: throw Exception(OpenVKMatchaApp.instance.languageManager.getStringOrDefault(R.string.error_empty_response))
+                val wallJson = response.optJSONObject("wall")
                 
                 val profile = if (id >= 0) JsonParsers.parseUser(profileJson) else JsonParsers.parseGroup(profileJson)
-                val wall = JsonParsers.parseWall(wallJson)
+                val wall = wallJson?.let { JsonParsers.parseWall(it) } ?: emptyList()
                 Pair(profile, wall)
             }
         } else {
@@ -141,7 +154,7 @@ class ProfileRepository(private val api: OpenVKApi) {
                 val type = res.optString("type")
                 val objectId = res.optInt("object_id")
                 val finalId = if (type == "user") objectId else -objectId
-                loadProfileFull(finalId.toString(), wallOffset, wallCount).getOrThrow()
+                loadProfileFull(finalId.toString(), wallOffset, wallCount, filter).getOrThrow()
             }
         }
     }
@@ -191,12 +204,13 @@ class ProfileRepository(private val api: OpenVKApi) {
         }
     }
 
-    suspend fun loadUserWall(userId: Int, offset: Int = 0, count: Int = 20) = api.callMethod(
+    suspend fun loadUserWall(userId: Int, offset: Int = 0, count: Int = 20, filter: String = "all") = api.callMethod(
         "wall.get",
         mapOf(
             "owner_id" to userId.toString(),
             "offset" to offset.toString(),
             "count" to count.toString(),
+            "filter" to filter,
             "extended" to "1",
             "fields" to "photo_50,verified",
         ),
@@ -209,11 +223,12 @@ class ProfileRepository(private val api: OpenVKApi) {
             "extended" to "1",
             "offset" to offset.toString(),
             "count" to count.toString(),
-            "fields" to "status,verified,members_count,can_post,counters,audios"
+            "fields" to "status,verified,members_count,can_post,counters,audios,group_type"
         )
     ).map {
         val items = JsonParsers.getResponseItems(it)
         (0 until items.length()).map { i -> JsonParsers.parseGroup(items.getJSONObject(i)) }
+            .filter { it.groupType != "event" }
     }
 
     suspend fun getFriends(userId: Int, offset: Int = 0, count: Int = 1000, onlyOnline: Boolean = false) = api.callMethod(
@@ -405,6 +420,7 @@ class ProfileRepository(private val api: OpenVKApi) {
     ).map {
         val items = JsonParsers.getResponseItems(it)
         (0 until items.length()).map { i -> JsonParsers.parseGroup(items.getJSONObject(i)) }
+            .filter { it.groupType != "event" }
     }
 
     suspend fun searchGroups(query: String, offset: Int = 0, count: Int = 50) = api.callMethod(
@@ -413,11 +429,12 @@ class ProfileRepository(private val api: OpenVKApi) {
             "q" to query,
             "offset" to offset.toString(),
             "count" to count.toString(),
-            "fields" to "status,verified,members_count,can_post,counters,audios"
+            "fields" to "status,verified,members_count,can_post,counters,audios,group_type"
         )
     ).map {
         val items = JsonParsers.getResponseItems(it)
         (0 until items.length()).map { i -> JsonParsers.parseGroup(items.getJSONObject(i)) }
+            .filter { it.groupType != "event" }
     }
 
     suspend fun getUserEvents(userId: Int, offset: Int = 0, count: Int = 50) = api.callMethod(
@@ -460,15 +477,18 @@ class ProfileRepository(private val api: OpenVKApi) {
         mapOf("id" to categoryId.toString())
     ).map { JsonParsers.parseGiftsInCategory(it) }
 
-    suspend fun sendGift(userId: Int, giftId: Int, message: String, privacy: Int) = api.callMethod(
+    suspend fun sendGift(userIds: List<Int>, giftId: Int, message: String, privacy: Int) = api.callMethod(
         "gifts.send",
         mapOf(
-            "user_ids" to userId.toString(),
+            "user_ids" to userIds.joinToString(","),
             "gift_id" to giftId.toString(),
             "message" to message,
             "privacy" to privacy.toString()
         )
     )
+
+    suspend fun sendGift(userId: Int, giftId: Int, message: String, privacy: Int) =
+        sendGift(listOf(userId), giftId, message, privacy)
 
     suspend fun loadUsers(ids: List<Int>) = api.callMethod(
         "users.get",
@@ -510,6 +530,15 @@ class ProfileRepository(private val api: OpenVKApi) {
         )
     ).map { JsonParsers.parseUsers(it) }
 
+    suspend fun getBalance(): Result<Int> = api.callMethod("account.getBalance").map { json ->
+        val responseObj = json.optJSONObject("response")
+        if (responseObj != null) {
+            responseObj.optInt("votes", 0)
+        } else {
+            json.optInt("response", 0)
+        }
+    }
+
     suspend fun sendVotes(recipientId: Int, amount: Int, message: String? = null) = api.callMethod(
         "account.sendVotes",
         mutableMapOf(
@@ -521,4 +550,39 @@ class ProfileRepository(private val api: OpenVKApi) {
         },
         isPost = true
     )
+
+    suspend fun getOvkSettings(): Result<OvkSettings> = api.callMethod("account.getOvkSettings").map { json ->
+        val res = JsonParsers.getResponseObject(json)
+        OvkSettings(
+            avatarStyle = res.optInt("avatar_style", 0),
+            style = res.optString("style", "ovk"),
+            showRating = res.optInt("show_rating", 0) == 1,
+            nsfwTolerance = res.optInt("nsfw_tolerance", 1),
+            postView = res.optString("post_view", "old"),
+            mainPage = res.optString("main_page", "my_page")
+        )
+    }
+
+    suspend fun getLikers(
+        type: String,
+        ownerId: Int,
+        itemId: Int,
+        offset: Int = 0,
+        count: Int = 50
+    ): Result<Pair<List<UserProfile>, Int>> {
+        val params = mutableMapOf(
+            "type" to type,
+            "item_id" to itemId.toString(),
+            "extended" to "1",
+            "fields" to "photo_50,photo_200,photo_max_orig,online,online_mobile,verified,status,screen_name",
+            "offset" to offset.toString(),
+            "count" to count.toString()
+        )
+        if (ownerId != 0) {
+            params["owner_id"] = ownerId.toString()
+        }
+        return api.callMethod("likes.getList", params).map { json ->
+            JsonParsers.parseLikers(json)
+        }
+    }
 }

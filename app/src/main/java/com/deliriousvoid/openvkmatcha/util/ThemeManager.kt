@@ -193,17 +193,26 @@ class ThemeManager(private val context: Context) {
     }
 
     fun importTheme(uri: Uri): Result<Unit> {
+        val id = "theme_${System.currentTimeMillis()}"
+        val dir = File(themesDir, id)
         return try {
             val inputStream = context.contentResolver.openInputStream(uri) ?: return Result.failure(Exception("Failed to open stream"))
-            val id = "theme_${System.currentTimeMillis()}"
-            val dir = File(themesDir, id)
             dir.mkdirs()
+            val canonicalDirPath = dir.canonicalPath + File.separator
             
             ZipInputStream(inputStream).use { zis ->
                 var entry = zis.nextEntry
                 while (entry != null) {
                     val file = File(dir, entry.name)
-                    FileOutputStream(file).use { zis.copyTo(it) }
+                    if (!file.canonicalPath.startsWith(canonicalDirPath)) {
+                        throw SecurityException("Zip entry is outside of the target dir: ${entry.name}")
+                    }
+                    if (entry.isDirectory) {
+                        file.mkdirs()
+                    } else {
+                        file.parentFile?.mkdirs()
+                        FileOutputStream(file).use { zis.copyTo(it) }
+                    }
                     zis.closeEntry()
                     entry = zis.nextEntry
                 }
@@ -211,6 +220,7 @@ class ThemeManager(private val context: Context) {
             _cachedThemes = null
             Result.success(Unit)
         } catch (e: Exception) {
+            dir.deleteRecursively()
             Result.failure(e)
         }
     }
@@ -219,7 +229,9 @@ class ThemeManager(private val context: Context) {
         return try {
             val inputStream = context.contentResolver.openInputStream(uri) ?: return Result.failure(Exception("Failed to open stream"))
             val content = inputStream.bufferedReader().readText()
-            val name = content.lines().firstOrNull()?.trim() ?: "Imported Accent"
+            if (!content.contains("<primary>")) {
+                return Result.failure(IllegalArgumentException("Invalid accent file"))
+            }
             val id = "accent_${System.currentTimeMillis()}"
             val file = File(accentsDir, "$id.mcolor")
             file.writeText(content)

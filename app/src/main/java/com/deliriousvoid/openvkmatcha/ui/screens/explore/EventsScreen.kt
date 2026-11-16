@@ -28,6 +28,8 @@ import androidx.compose.runtime.DisposableEffect
 import com.deliriousvoid.openvkmatcha.util.AppEvents
 import com.deliriousvoid.openvkmatcha.util.TopBarState
 
+import com.deliriousvoid.openvkmatcha.ui.components.GroupMembershipIcon
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun EventsScreen(
@@ -59,7 +61,11 @@ fun EventsScreen(
             } else {
                 LazyColumn(modifier = Modifier.fillMaxSize()) {
                     items(state.events) { event ->
-                        EventItem(event, onOpenEvent)
+                        EventItem(
+                            event = event,
+                            onClick = onOpenEvent,
+                            onToggleMembership = { viewModel.toggleEventMembership(it) }
+                        )
                     }
                 }
             }
@@ -68,7 +74,11 @@ fun EventsScreen(
 }
 
 @Composable
-fun EventItem(event: UserProfile, onClick: (Int) -> Unit) {
+fun EventItem(
+    event: UserProfile,
+    onClick: (Int) -> Unit,
+    onToggleMembership: ((UserProfile) -> Unit)? = null
+) {
     ListItem(
         headlineContent = {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -78,14 +88,16 @@ fun EventItem(event: UserProfile, onClick: (Int) -> Unit) {
                     overflow = TextOverflow.Ellipsis,
                     fontWeight = FontWeight.Bold
                 )
-                if (event.verified || com.deliriousvoid.openvkmatcha.Constants.CUSTOM_VERIFIED_IDS.contains(event.id)) {
+                if (event.verified || com.deliriousvoid.openvkmatcha.Constants.isCustomVerified(event.id)) {
                     Spacer(modifier = Modifier.width(4.dp))
                     VerifiedBadge(userId = event.id, isVerified = event.verified)
                 }
             }
         },
         supportingContent = {
-            Text(event.status, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (event.status.isNotEmpty()) {
+                Text(event.status, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
         },
         leadingContent = {
             AsyncImage(
@@ -96,6 +108,14 @@ fun EventItem(event: UserProfile, onClick: (Int) -> Unit) {
                     .clip(CircleShape),
                 contentScale = ContentScale.Crop
             )
+        },
+        trailingContent = onToggleMembership?.let { onToggle ->
+            {
+                GroupMembershipIcon(
+                    group = event,
+                    onToggle = onToggle
+                )
+            }
         },
         modifier = Modifier.clickable { onClick(event.id) }
     )

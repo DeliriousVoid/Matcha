@@ -1,6 +1,8 @@
 package com.deliriousvoid.openvkmatcha.ui.screens.settings
 
 import com.deliriousvoid.openvkmatcha.R
+import com.deliriousvoid.openvkmatcha.Constants
+import com.deliriousvoid.openvkmatcha.ui.components.VerifiedBadge
 import com.deliriousvoid.openvkmatcha.ui.util.matchaStringResource
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.background
@@ -30,6 +32,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -74,6 +77,8 @@ fun AccountManagementScreen(
                     name = account.fullName,
                     instance = account.instance,
                     photoUrl = account.photoUrl,
+                    userId = account.userId,
+                    isVerified = account.isVerified,
                     isCurrent = isCurrent,
                     isDragging = isDragging,
                     draggingOffset = if (isDragging) draggingOffset else 0f,
@@ -154,6 +159,8 @@ fun DraggableAccountItem(
     name: String,
     instance: String,
     photoUrl: String,
+    userId: String = "",
+    isVerified: Boolean = false,
     isCurrent: Boolean,
     isDragging: Boolean,
     draggingOffset: Float,
@@ -235,12 +242,26 @@ fun DraggableAccountItem(
                         .removeSuffix("/")
                         .substringBeforeLast(".")
                 }
-                Text(
-                    text = name,
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = if (isCurrent) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = name,
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = if (isCurrent) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    val numericUserId = userId.toIntOrNull() ?: 0
+                    if (isVerified || Constants.isCustomVerified(numericUserId)) {
+                        Spacer(modifier = Modifier.width(4.dp))
+                        VerifiedBadge(
+                            userId = numericUserId,
+                            isVerified = isVerified,
+                            size = 16.dp
+                        )
+                    }
+                }
                 Text(
                     text = formattedInstance,
                     style = MaterialTheme.typography.bodySmall,

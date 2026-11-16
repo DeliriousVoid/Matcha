@@ -19,6 +19,7 @@ import com.deliriousvoid.openvkmatcha.ui.viewmodel.MusicViewModel
 import com.deliriousvoid.openvkmatcha.ui.viewmodel.FeedViewModel
 import com.deliriousvoid.openvkmatcha.ui.viewmodel.ExploreViewModel
 import com.deliriousvoid.openvkmatcha.ui.viewmodel.NotesViewModel
+import com.deliriousvoid.openvkmatcha.ui.viewmodel.MessagesViewModel
 import androidx.lifecycle.viewmodel.compose.viewModel
 
 import androidx.compose.runtime.key
@@ -29,6 +30,7 @@ fun MainScreen(
     onTabChange: (MainTab) -> Unit = {},
     onOpenChat: (Int, String) -> Unit,
     onCreateChat: () -> Unit = {},
+    onOpenArchive: () -> Unit = {},
     onOpenPlaylist: (Int, Int, String) -> Unit,
     onOpenListenBrainzPlaylist: (String, String, String?) -> Unit = { _, _, _ -> },
     onOpenProfile: (Any) -> Unit,
@@ -51,9 +53,11 @@ fun MainScreen(
     onCreateNote: (Int) -> Unit = {},
     onOpenEvents: (Int) -> Unit = {},
     onOpenTransfer: () -> Unit = {},
+    onSendGift: (Int?) -> Unit = {},
     currentUserId: Int?,
     musicViewModel: MusicViewModel,
     feedViewModel: FeedViewModel,
+    messagesViewModel: MessagesViewModel? = null,
     isOfflineMode: Boolean = false,
 ) {
     Box(modifier = Modifier.fillMaxSize()) {
@@ -86,13 +90,26 @@ fun MainScreen(
                             }
                         },
                         onOpenWebView = onOpenWebView,
-                        onOpenProfile = { onOpenProfile(it) }
+                        onOpenProfile = { onOpenProfile(it) },
+                        onSendGift = { userId -> onSendGift(userId) }
                     )
                 }
-                MainTab.Messages -> MessagesScreen(
-                    onConversationClick = onOpenChat,
-                    onCreateChat = onCreateChat
-                )
+                MainTab.Messages -> {
+                    if (messagesViewModel != null) {
+                        MessagesScreen(
+                            onConversationClick = onOpenChat,
+                            onCreateChat = onCreateChat,
+                            onOpenArchive = onOpenArchive,
+                            viewModel = messagesViewModel
+                        )
+                    } else {
+                        MessagesScreen(
+                            onConversationClick = onOpenChat,
+                            onCreateChat = onCreateChat,
+                            onOpenArchive = onOpenArchive
+                        )
+                    }
+                }
                 MainTab.Music -> MusicScreen(
                     onOpenPlaylist = onOpenPlaylist,
                     onOpenListenBrainzPlaylist = onOpenListenBrainzPlaylist,

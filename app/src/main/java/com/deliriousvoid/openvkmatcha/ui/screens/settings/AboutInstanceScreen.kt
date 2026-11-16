@@ -89,18 +89,20 @@ fun AboutInstanceScreen(
                         }
                     }
 
-                    item {
-                        Spacer(modifier = Modifier.height(24.dp))
-                        Text(
-                            "Matcha",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Spacer(modifier = Modifier.height(12.dp))
-                    }
+                    if (developers.isNotEmpty()) {
+                        item {
+                            Spacer(modifier = Modifier.height(24.dp))
+                            Text(
+                                "Matcha",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Spacer(modifier = Modifier.height(12.dp))
+                        }
 
-                    items(developers) { dev ->
-                        UserItem(user = dev, onClick = { onOpenProfile(dev.id) })
+                        items(developers) { dev ->
+                            UserItem(user = dev, onClick = { onOpenProfile(dev.id) })
+                        }
                     }
 
                     info.administrators?.let { admins ->
@@ -241,7 +243,7 @@ private fun UserItem(user: UserProfile, onClick: () -> Unit) {
                     style = MaterialTheme.typography.bodyLarge,
                     fontWeight = FontWeight.Medium
                 )
-                if (user.verified || com.deliriousvoid.openvkmatcha.Constants.CUSTOM_VERIFIED_IDS.contains(user.id)) {
+                if (user.verified || com.deliriousvoid.openvkmatcha.Constants.isCustomVerified(user.id)) {
                     Spacer(modifier = Modifier.width(4.dp))
                     VerifiedBadge(userId = user.id, isVerified = user.verified, size = 16.dp)
                 }

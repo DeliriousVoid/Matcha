@@ -7,14 +7,28 @@ import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.produceState
+import com.deliriousvoid.openvkmatcha.ui.viewmodel.VersionDistortionMode
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -26,44 +40,50 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Brush
 import androidx.compose.material.icons.filled.BugReport
+import androidx.compose.material.icons.filled.ChatBubble
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FileOpen
-import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.MusicNote
-import androidx.compose.material.icons.filled.People
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Storage
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Translate
+import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.RadioButton
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -73,21 +93,21 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import coil.compose.rememberAsyncImagePainter
-import coil.request.ImageRequest
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
-import androidx.lifecycle.viewModelScope
 import com.deliriousvoid.openvkmatcha.BuildConfig
 import com.deliriousvoid.openvkmatcha.OpenVKMatchaApp
 import com.deliriousvoid.openvkmatcha.R
+import com.deliriousvoid.openvkmatcha.ui.components.SettingsActionItem
+import com.deliriousvoid.openvkmatcha.ui.components.SettingsCategoryCard
+import com.deliriousvoid.openvkmatcha.ui.components.SettingsCategoryHeader
+import com.deliriousvoid.openvkmatcha.ui.components.SettingsIcon
+import com.deliriousvoid.openvkmatcha.ui.components.SettingsRadioItem
+import com.deliriousvoid.openvkmatcha.ui.components.SettingsSliderItem
+import com.deliriousvoid.openvkmatcha.ui.components.SettingsSwitchItem
 import com.deliriousvoid.openvkmatcha.ui.theme.AccentColor
 import com.deliriousvoid.openvkmatcha.ui.theme.AppTheme
 import com.deliriousvoid.openvkmatcha.ui.theme.CustomAccent
@@ -97,22 +117,30 @@ import com.deliriousvoid.openvkmatcha.ui.util.matchaStringResource
 import com.deliriousvoid.openvkmatcha.ui.viewmodel.NsfwHidingStyle
 import com.deliriousvoid.openvkmatcha.ui.viewmodel.NsfwVisibility
 import com.deliriousvoid.openvkmatcha.ui.viewmodel.SettingsViewModel
-import kotlinx.coroutines.launch
 import java.io.File
+import kotlin.math.roundToInt
 
 @Composable
 fun SettingsScreen(
     onNavigateToGeneral: () -> Unit,
     onNavigateToAppearance: () -> Unit,
     onNavigateToMusic: () -> Unit,
+    onNavigateToChats: () -> Unit,
     onNavigateToMatcha: () -> Unit,
     onNavigateToDeveloper: () -> Unit,
+    onNavigateToAccounts: () -> Unit,
+    onNavigateToIgnored: () -> Unit,
     @Suppress("UNUSED_PARAMETER") onBack: () -> Unit,
     onLogout: () -> Unit,
     viewModel: SettingsViewModel,
 ) {
     val app = OpenVKMatchaApp.instance
     val isDeveloperMode by viewModel.developerModeActive.collectAsState()
+    val currentAccount by viewModel.currentAccount.collectAsState()
+
+    LaunchedEffect(Unit) {
+        viewModel.refreshCurrentAccount()
+    }
 
     Column(
         modifier = Modifier
@@ -120,47 +148,64 @@ fun SettingsScreen(
             .verticalScroll(rememberScrollState())
             .padding(16.dp),
     ) {
-        SettingsCategoryButton(
+        com.deliriousvoid.openvkmatcha.ui.components.SettingsUserCard(
+            account = currentAccount,
+            onNavigateToAccounts = onNavigateToAccounts,
+            onNavigateToIgnored = onNavigateToIgnored
+        )
+
+        Spacer(modifier = Modifier.height(16.dp))
+
+        SettingsCategoryCard(
             title = matchaStringResource(R.string.title_settings_general),
             subtitle = matchaStringResource(R.string.settings_general_desc),
-            icon = Icons.Default.Settings,
+            icon = SettingsIcon.Vector(Icons.Default.Settings),
             onClick = onNavigateToGeneral
         )
 
         Spacer(modifier = Modifier.height(12.dp))
 
-        SettingsCategoryButton(
+        SettingsCategoryCard(
             title = matchaStringResource(R.string.title_settings_appearance),
             subtitle = matchaStringResource(R.string.settings_appearance_desc),
-            icon = Icons.Default.Brush,
+            icon = SettingsIcon.Vector(Icons.Default.Brush),
             onClick = onNavigateToAppearance
         )
 
         Spacer(modifier = Modifier.height(12.dp))
 
-        SettingsCategoryButton(
+        SettingsCategoryCard(
             title = matchaStringResource(R.string.title_settings_music),
             subtitle = matchaStringResource(R.string.settings_music_desc),
-            icon = Icons.Default.MusicNote,
+            icon = SettingsIcon.Vector(Icons.Default.MusicNote),
             onClick = onNavigateToMusic
         )
 
         Spacer(modifier = Modifier.height(12.dp))
 
-        SettingsCategoryButton(
+        SettingsCategoryCard(
+            title = matchaStringResource(R.string.title_settings_chats),
+            subtitle = matchaStringResource(R.string.settings_chats_desc),
+            icon = SettingsIcon.Vector(Icons.Default.ChatBubble),
+            onClick = onNavigateToChats
+        )
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        SettingsCategoryCard(
             title = matchaStringResource(R.string.settings_category_matcha),
             subtitle = matchaStringResource(R.string.settings_category_matcha_desc, BuildConfig.VERSION_NAME),
-            icon = R.mipmap.matcha,
+            icon = SettingsIcon.Resource(R.drawable.ic_matcha_logo),
             onClick = onNavigateToMatcha
         )
 
         if (isDeveloperMode) {
             Spacer(modifier = Modifier.height(12.dp))
 
-            SettingsCategoryButton(
+            SettingsCategoryCard(
                 title = matchaStringResource(R.string.title_settings_developer),
                 subtitle = matchaStringResource(R.string.settings_developer_desc),
-                icon = Icons.Default.Code,
+                icon = SettingsIcon.Vector(Icons.Default.Code),
                 onClick = onNavigateToDeveloper
             )
         }
@@ -188,31 +233,62 @@ fun SettingsScreen(
 @Composable
 fun GeneralSettingsScreen(
     viewModel: SettingsViewModel,
-    onNavigateToAccounts: () -> Unit,
-    onNavigateToIgnored: () -> Unit,
     onNavigateToAboutInstance: () -> Unit,
-    onBack: () -> Unit
+    @Suppress("UNUSED_PARAMETER") onBack: () -> Unit
 ) {
     val app = OpenVKMatchaApp.instance
     val cacheSize by viewModel.cacheSize.collectAsState()
+    val invisibility by viewModel.invisibility.collectAsState()
     val pauseVideoOnScroll by viewModel.pauseVideoOnScroll.collectAsState()
     val doubleTapToLike by viewModel.doubleTapToLike.collectAsState()
     val doubleTapTimeout by viewModel.doubleTapTimeout.collectAsState()
     val nsfwVisibility by viewModel.nsfwVisibility.collectAsState()
     val nsfwHidingStyle by viewModel.nsfwHidingStyle.collectAsState()
+    val serverNsfwTolerance by viewModel.serverNsfwTolerance.collectAsState()
+    val devEasterEggClicks by viewModel.devEasterEggClicks.collectAsState()
+    val isDevCounterVisible by viewModel.isDevCounterVisible.collectAsState()
+    val devVersionDistortionMode by viewModel.devVersionDistortionMode.collectAsState()
     val context = LocalContext.current
-    val opaqueColorScheme = LocalOpaqueColorScheme.current
-    var showRestartDialog by remember { mutableStateOf(false) }
 
-    LaunchedEffect(Unit) {
-        viewModel.showRestartDialog.collect {
-            showRestartDialog = true
+    DisposableEffect(Unit) {
+        viewModel.resetDevEasterEgg()
+        onDispose {
+            viewModel.resetDevEasterEgg()
+        }
+    }
+
+    val distortedVersionText by produceState(
+        initialValue = BuildConfig.VERSION_NAME,
+        key1 = devVersionDistortionMode,
+        key2 = devEasterEggClicks
+    ) {
+        if (devVersionDistortionMode == VersionDistortionMode.NONE) {
+            value = BuildConfig.VERSION_NAME
+        } else if (devEasterEggClicks >= 999) {
+            val length = BuildConfig.VERSION_NAME.length.coerceAtLeast(6)
+            val chars = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+            if (value == BuildConfig.VERSION_NAME) {
+                value = (1..length).map { chars.random() }.joinToString("")
+            }
+        } else {
+            val length = BuildConfig.VERSION_NAME.length.coerceAtLeast(6)
+            val chars = if (devVersionDistortionMode == VersionDistortionMode.DIGITS) {
+                "0123456789"
+            } else {
+                "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+            }
+            while (isActive) {
+                value = (1..length).map { chars.random() }.joinToString("")
+                delay(50)
+            }
         }
     }
 
     LaunchedEffect(Unit) {
+        var currentToast: Toast? = null
         viewModel.developerHint.collect { message ->
-            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+            currentToast?.cancel()
+            currentToast = Toast.makeText(context, message, Toast.LENGTH_SHORT).apply { show() }
         }
     }
 
@@ -225,173 +301,109 @@ fun GeneralSettingsScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(16.dp)
             .verticalScroll(rememberScrollState())
+            .padding(vertical = 8.dp)
     ) {
-        SettingsActionRow(
-            label = matchaStringResource(R.string.title_settings_ignored),
-            icon = Icons.Default.Block,
-            onClick = onNavigateToIgnored
+        SettingsCategoryHeader(title = matchaStringResource(R.string.online_mode))
+        SettingsSwitchItem(
+            title = matchaStringResource(R.string.invisibility),
+            subtitle = matchaStringResource(R.string.invisibility_desc),
+            checked = invisibility,
+            onCheckedChange = { viewModel.setInvisibility(it) }
         )
-        SettingsActionRow(
-            label = matchaStringResource(R.string.account_management),
-            icon = Icons.Default.People,
-            onClick = onNavigateToAccounts
-        )
-        SettingsActionRow(
-            label = matchaStringResource(R.string.clear_cache),
+
+        SettingsCategoryHeader(title = matchaStringResource(R.string.title_settings_general))
+        SettingsActionItem(
+            title = matchaStringResource(R.string.clear_cache),
             value = cacheSize,
             icon = Icons.Default.Storage,
-        ) { viewModel.clearCache() }
-        
-        Spacer(modifier = Modifier.height(24.dp))
-        
-        Text(
-            text = matchaStringResource(R.string.video_category),
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.padding(bottom = 8.dp)
+            onClick = { viewModel.clearCache() }
         )
-        SettingsSwitchRow(
-            label = matchaStringResource(R.string.pause_on_scroll),
+
+        SettingsCategoryHeader(title = matchaStringResource(R.string.video_category))
+        SettingsSwitchItem(
+            title = matchaStringResource(R.string.pause_on_scroll),
+            subtitle = matchaStringResource(R.string.pause_on_scroll_desc),
             checked = pauseVideoOnScroll,
             onCheckedChange = { viewModel.setPauseVideoOnScroll(it) }
         )
-        Text(
-            text = matchaStringResource(R.string.pause_on_scroll_desc),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
 
-        Spacer(modifier = Modifier.height(24.dp))
-
-        Text(
-            text = matchaStringResource(com.deliriousvoid.openvkmatcha.R.string.settings_category_feed),
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.padding(bottom = 8.dp)
-        )
-        SettingsSwitchRow(
-            label = matchaStringResource(com.deliriousvoid.openvkmatcha.R.string.settings_double_tap_like),
+        SettingsCategoryHeader(title = matchaStringResource(R.string.settings_category_feed))
+        SettingsSwitchItem(
+            title = matchaStringResource(R.string.settings_double_tap_like),
+            subtitle = matchaStringResource(R.string.settings_double_tap_like_desc),
             checked = doubleTapToLike,
             onCheckedChange = { viewModel.setDoubleTapToLike(it) }
         )
-        Text(
-            text = matchaStringResource(com.deliriousvoid.openvkmatcha.R.string.settings_double_tap_like_desc),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
 
         if (doubleTapToLike) {
-            Spacer(modifier = Modifier.height(16.dp))
-            Text(
-                text = matchaStringResource(
-                    com.deliriousvoid.openvkmatcha.R.string.settings_double_tap_timeout,
-                    doubleTapTimeout
+            val snappedTimeout = ((doubleTapTimeout.toFloat() / 25f).roundToInt() * 25).toFloat().coerceIn(75f, 150f)
+            SettingsSliderItem(
+                title = matchaStringResource(
+                    R.string.settings_double_tap_timeout,
+                    snappedTimeout.toLong()
                 ),
-                style = MaterialTheme.typography.bodyLarge
-            )
-            Slider(
-                value = doubleTapTimeout.toFloat(),
-                onValueChange = { viewModel.setDoubleTapTimeout(it.toLong()) },
+                value = snappedTimeout,
+                onValueChange = {
+                    val rounded = ((it / 25f).roundToInt() * 25).toLong()
+                    viewModel.setDoubleTapTimeout(rounded)
+                },
                 valueRange = 75f..150f,
-                steps = 4,
-                modifier = Modifier.fillMaxWidth()
+                steps = 2
             )
         }
 
-        Spacer(modifier = Modifier.height(24.dp))
-
-        Text(
-            text = matchaStringResource(R.string.settings_nsfw_category),
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.padding(bottom = 8.dp)
+        SettingsCategoryHeader(title = matchaStringResource(R.string.settings_nsfw_title_18))
+        NsfwSettingsCard(
+            nsfwVisibility = nsfwVisibility,
+            nsfwHidingStyle = nsfwHidingStyle,
+            serverNsfwTolerance = serverNsfwTolerance,
+            onVisibilityChange = { viewModel.setNsfwVisibility(it) },
+            onHidingStyleChange = { viewModel.setNsfwHidingStyle(it) }
         )
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            ThemeButton(
-                label = matchaStringResource(R.string.settings_nsfw_visibility_hide),
-                selected = nsfwVisibility == NsfwVisibility.HIDE,
-                onClick = { viewModel.setNsfwVisibility(NsfwVisibility.HIDE) },
-                modifier = Modifier.weight(1f)
-            )
-            ThemeButton(
-                label = matchaStringResource(R.string.settings_nsfw_visibility_show),
-                selected = nsfwVisibility == NsfwVisibility.SHOW,
-                onClick = { viewModel.setNsfwVisibility(NsfwVisibility.SHOW) },
-                modifier = Modifier.weight(1f)
-            )
-        }
 
-        if (nsfwVisibility == NsfwVisibility.HIDE) {
-            Spacer(modifier = Modifier.height(16.dp))
-            Text(
-                text = matchaStringResource(R.string.settings_nsfw_hiding_style),
-                style = MaterialTheme.typography.bodyLarge,
-                modifier = Modifier.padding(bottom = 8.dp)
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                ThemeButton(
-                    label = matchaStringResource(R.string.settings_nsfw_hiding_style_blur),
-                    selected = nsfwHidingStyle == NsfwHidingStyle.BLUR,
-                    onClick = { viewModel.setNsfwHidingStyle(NsfwHidingStyle.BLUR) },
-                    modifier = Modifier.weight(1f)
-                )
-                ThemeButton(
-                    label = matchaStringResource(R.string.settings_nsfw_hiding_style_fill),
-                    selected = nsfwHidingStyle == NsfwHidingStyle.FILL,
-                    onClick = { viewModel.setNsfwHidingStyle(NsfwHidingStyle.FILL) },
-                    modifier = Modifier.weight(1f)
-                )
+        val toleranceDesc = when (serverNsfwTolerance) {
+            0 -> matchaStringResource(R.string.settings_nsfw_server_tolerance_0)
+            2 -> matchaStringResource(R.string.settings_nsfw_server_tolerance_2)
+            else -> matchaStringResource(R.string.settings_nsfw_server_tolerance_1)
+        }
+        val syncSuccessMsg = matchaStringResource(R.string.settings_nsfw_sync_success)
+        SettingsActionItem(
+            title = matchaStringResource(R.string.settings_nsfw_sync),
+            subtitle = matchaStringResource(R.string.settings_nsfw_server_tolerance_hint, toleranceDesc),
+            icon = Icons.Default.Sync,
+            onClick = {
+                viewModel.syncOvkSettings(forceOverrideLocal = true)
+                Toast.makeText(context, syncSuccessMsg, Toast.LENGTH_SHORT).show()
             }
-        }
-
-        Spacer(modifier = Modifier.height(24.dp))
-        
-        Text(
-            text = matchaStringResource(R.string.info),
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.padding(bottom = 8.dp)
         )
-        SettingsRow(
-            label = matchaStringResource(R.string.instance),
-            value = app.api.baseUrl,
+
+        SettingsCategoryHeader(title = matchaStringResource(R.string.info))
+        SettingsActionItem(
+            title = matchaStringResource(R.string.instance),
+            subtitle = app.api.baseUrl,
             onClick = { viewModel.onInstanceClick() }
         )
-        SettingsRow(
-            label = matchaStringResource(R.string.version),
-            value = BuildConfig.VERSION_NAME,
-            onClick = { viewModel.onVersionClick() }
-        )
-    }
-
-    if (showRestartDialog) {
-        AlertDialog(
-            onDismissRequest = { showRestartDialog = false },
-            containerColor = opaqueColorScheme.surface,
-            title = { Text(matchaStringResource(R.string.restart_dialog_title)) },
-            text = { Text(matchaStringResource(R.string.restart_dialog_message)) },
-            confirmButton = {
-                TextButton(onClick = {
-                    showRestartDialog = false
-                    viewModel.restartApp()
-                }) {
-                    Text(matchaStringResource(R.string.restart_button))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showRestartDialog = false }) {
-                    Text(matchaStringResource(R.string.later_button))
-                }
+        Column(modifier = Modifier.fillMaxWidth()) {
+            SettingsActionItem(
+                title = matchaStringResource(R.string.version),
+                subtitle = distortedVersionText,
+                onClick = { viewModel.onVersionClick() }
+            )
+            AnimatedVisibility(
+                visible = isDevCounterVisible,
+                enter = fadeIn() + expandVertically(),
+                exit = fadeOut() + shrinkVertically(),
+                modifier = Modifier.padding(start = 16.dp, bottom = 8.dp)
+            ) {
+                Text(
+                    text = matchaStringResource(R.string.meaningless_clicks_counter, devEasterEggClicks),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.Medium
+                )
             }
-        )
+        }
     }
 }
 
@@ -403,7 +415,7 @@ fun AppearanceSettingsScreen(
     onNavigateToLanguageSettings: () -> Unit,
     onNavigateToThemeEditor: (String?) -> Unit,
     onNavigateToAccentEditor: (String?) -> Unit,
-    onBack: () -> Unit
+    @Suppress("UNUSED_PARAMETER") onBack: () -> Unit
 ) {
     val currentTheme by viewModel.theme.collectAsState()
     val customThemes by viewModel.customThemes.collectAsState()
@@ -422,7 +434,8 @@ fun AppearanceSettingsScreen(
     }
     
     val context = LocalContext.current
-    
+    val shareTitle = matchaStringResource(R.string.action_share)
+
     val themeImportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         uri?.let {
             viewModel.importTheme(it)
@@ -438,11 +451,13 @@ fun AppearanceSettingsScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(16.dp)
             .verticalScroll(rememberScrollState())
+            .padding(vertical = 8.dp)
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -450,14 +465,14 @@ fun AppearanceSettingsScreen(
                 Text(
                     text = matchaStringResource(R.string.theme),
                     style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
                     text = matchaStringResource(R.string.beta),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.primary,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
                     modifier = Modifier
                         .background(
                             MaterialTheme.colorScheme.primary.copy(alpha = 0.1f),
@@ -475,7 +490,7 @@ fun AppearanceSettingsScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState())
-                .padding(vertical = 12.dp),
+                .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             ThemeButton(
@@ -502,7 +517,7 @@ fun AppearanceSettingsScreen(
                     },
                     onShare = {
                         viewModel.exportTheme(theme.id) { file ->
-                            file?.let { shareFile(context, it) }
+                            file?.let { shareFile(context, it, shareTitle) }
                         }
                     }
                 )
@@ -519,17 +534,19 @@ fun AppearanceSettingsScreen(
             }
         }
 
-        Spacer(modifier = Modifier.height(32.dp))
+        Spacer(modifier = Modifier.height(24.dp))
 
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
                 text = matchaStringResource(R.string.accent),
                 style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
+                fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
             )
             IconButton(onClick = { accentImportLauncher.launch("*/*") }) {
                 Icon(Icons.Default.FileOpen, contentDescription = null)
@@ -540,7 +557,7 @@ fun AppearanceSettingsScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState())
-                .padding(vertical = 12.dp),
+                .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             AccentButton(
@@ -580,7 +597,7 @@ fun AppearanceSettingsScreen(
                     },
                     onShare = {
                         viewModel.exportAccent(accent.id) { file ->
-                            file?.let { shareFile(context, it) }
+                            file?.let { shareFile(context, it, shareTitle) }
                         }
                     }
                 )
@@ -597,31 +614,24 @@ fun AppearanceSettingsScreen(
             }
         }
 
-        Spacer(modifier = Modifier.height(32.dp))
-
-        Text(
-            text = matchaStringResource(R.string.navigation),
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(bottom = 12.dp)
-        )
-        SettingsActionRow(
-            label = matchaStringResource(R.string.nav_buttons_setup),
+        SettingsCategoryHeader(title = matchaStringResource(R.string.navigation))
+        SettingsActionItem(
+            title = matchaStringResource(R.string.nav_buttons_setup),
             icon = Icons.Default.Settings,
             onClick = onNavigateToNavigationSettings
         )
-        SettingsActionRow(
-            label = matchaStringResource(R.string.app_icon),
+        SettingsActionItem(
+            title = matchaStringResource(R.string.app_icon),
             icon = Icons.Default.Brush,
             onClick = onNavigateToAppIconSettings
         )
-        SettingsActionRow(
-            label = matchaStringResource(R.string.language),
+        SettingsActionItem(
+            title = matchaStringResource(R.string.language),
             icon = Icons.Default.Translate,
             onClick = onNavigateToLanguageSettings
         )
-        SettingsSwitchRow(
-            label = matchaStringResource(R.string.show_nav_labels),
+        SettingsSwitchItem(
+            title = matchaStringResource(R.string.show_nav_labels),
             checked = navBarLabelsVisible,
             onCheckedChange = { viewModel.setNavBarLabelsVisible(it) }
         )
@@ -774,20 +784,20 @@ private fun CustomAccentItem(
     }
 }
 
-private fun shareFile(context: Context, file: File) {
+private fun shareFile(context: Context, file: File, chooserTitle: String) {
     val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
     val intent = Intent(Intent.ACTION_SEND).apply {
         type = "*/*"
         putExtra(Intent.EXTRA_STREAM, uri)
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }
-    context.startActivity(Intent.createChooser(intent, "Share theme"))
+    context.startActivity(Intent.createChooser(intent, chooserTitle))
 }
 
 @Composable
 fun MusicSettingsScreen(
     viewModel: SettingsViewModel,
-    onBack: () -> Unit
+    @Suppress("UNUSED_PARAMETER") onBack: () -> Unit
 ) {
     val autoDownload by viewModel.autoDownload.collectAsState()
     val offlineMode by viewModel.offlineMode.collectAsState()
@@ -800,87 +810,42 @@ fun MusicSettingsScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(16.dp)
             .verticalScroll(rememberScrollState())
+            .padding(vertical = 8.dp)
     ) {
-        Text(
-            text = matchaStringResource(R.string.mode),
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.padding(bottom = 8.dp)
-        )
-        SettingsSwitchRow(
-            label = matchaStringResource(R.string.offline_mode),
+        SettingsCategoryHeader(title = matchaStringResource(R.string.mode))
+        SettingsSwitchItem(
+            title = matchaStringResource(R.string.offline_mode),
+            subtitle = matchaStringResource(R.string.offline_mode_desc),
             checked = offlineMode,
             onCheckedChange = { viewModel.setOfflineMode(it) }
         )
-        Text(
-            text = matchaStringResource(R.string.offline_mode_desc),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
 
-        Spacer(modifier = Modifier.height(16.dp))
-
-        Text(
-            text = matchaStringResource(R.string.player),
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.padding(bottom = 8.dp)
-        )
-        SettingsSwitchRow(
-            label = matchaStringResource(R.string.settings_open_player_on_start),
+        SettingsCategoryHeader(title = matchaStringResource(R.string.player))
+        SettingsSwitchItem(
+            title = matchaStringResource(R.string.settings_open_player_on_start),
+            subtitle = matchaStringResource(R.string.settings_open_player_on_start_desc),
             checked = openPlayerOnStart,
             onCheckedChange = { viewModel.setOpenPlayerOnStart(it) }
         )
-        Text(
-            text = matchaStringResource(R.string.settings_open_player_on_start_desc),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-
-        Spacer(modifier = Modifier.height(16.dp))
-
-        SettingsSwitchRow(
-            label = matchaStringResource(com.deliriousvoid.openvkmatcha.R.string.settings_auto_hide_player),
+        SettingsSwitchItem(
+            title = matchaStringResource(R.string.settings_auto_hide_player),
+            subtitle = matchaStringResource(R.string.settings_auto_hide_player_desc),
             checked = autoHidePlayer,
             onCheckedChange = { viewModel.setAutoHidePlayer(it) }
         )
-        Text(
-            text = matchaStringResource(com.deliriousvoid.openvkmatcha.R.string.settings_auto_hide_player_desc),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
 
-        Spacer(modifier = Modifier.height(16.dp))
-
-        Text(
-            text = matchaStringResource(R.string.queue),
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.padding(bottom = 8.dp)
-        )
-        SettingsSwitchRow(
-            label = matchaStringResource(R.string.hide_played_tracks),
+        SettingsCategoryHeader(title = matchaStringResource(R.string.queue))
+        SettingsSwitchItem(
+            title = matchaStringResource(R.string.hide_played_tracks),
+            subtitle = matchaStringResource(R.string.hide_played_tracks_desc),
             checked = hidePlayedTracks,
             onCheckedChange = { viewModel.setHidePlayedTracks(it) }
         )
-        Text(
-            text = matchaStringResource(R.string.hide_played_tracks_desc),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
 
-        Spacer(modifier = Modifier.height(16.dp))
-
-        Text(
-            text = matchaStringResource(R.string.download_category),
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.padding(bottom = 8.dp)
-        )
-        SettingsSwitchRow(
-            label = matchaStringResource(R.string.auto_download),
+        SettingsCategoryHeader(title = matchaStringResource(R.string.download_category))
+        SettingsSwitchItem(
+            title = matchaStringResource(R.string.auto_download),
             checked = autoDownload,
             onCheckedChange = { viewModel.setAutoDownload(it) }
         )
@@ -890,34 +855,31 @@ fun MusicSettingsScreen(
             color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
         )
         
-        Text(
-            text = "ListenBrainz",
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.padding(bottom = 8.dp)
-        )
-        SettingsSwitchRow(
-            label = matchaStringResource(R.string.listenbrainz_scrobbling),
+        SettingsCategoryHeader(title = "ListenBrainz")
+        SettingsSwitchItem(
+            title = matchaStringResource(R.string.listenbrainz_scrobbling),
             checked = lbEnabled,
             onCheckedChange = { viewModel.setListenBrainzEnabled(it) }
         )
         if (lbEnabled) {
-            OutlinedTextField(
-                value = lbToken,
-                onValueChange = { viewModel.setListenBrainzToken(it) },
-                label = { Text("User Token") },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 8.dp),
-                singleLine = true,
-                shape = MaterialTheme.shapes.medium
-            )
-            Text(
-                text = matchaStringResource(R.string.listenbrainz_token_desc),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 4.dp, start = 4.dp)
-            )
+            Column(modifier = Modifier.padding(horizontal = 16.dp)) {
+                OutlinedTextField(
+                    value = lbToken,
+                    onValueChange = { viewModel.setListenBrainzToken(it) },
+                    label = { Text("User Token") },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 8.dp),
+                    singleLine = true,
+                    shape = MaterialTheme.shapes.medium
+                )
+                Text(
+                    text = matchaStringResource(R.string.listenbrainz_token_desc),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 4.dp, start = 4.dp)
+                )
+            }
         }
     }
 }
@@ -925,20 +887,18 @@ fun MusicSettingsScreen(
 @Composable
 fun DeveloperSettingsScreen(
     viewModel: SettingsViewModel,
-    onBack: () -> Unit
+    @Suppress("UNUSED_PARAMETER") onBack: () -> Unit
 ) {
     val currentClientName by viewModel.clientName.collectAsState()
-    val invisibility by viewModel.invisibility.collectAsState()
     val experimentalFeatures by viewModel.experimentalFeatures.collectAsState()
+    val copyRawJson by viewModel.copyRawJson.collectAsState()
     val backgroundNotifications by viewModel.backgroundNotifications.collectAsState()
-    val tracksPerPage by viewModel.tracksPerPage.collectAsState()
     
     val context = LocalContext.current
     val opaqueColorScheme = LocalOpaqueColorScheme.current
-    val clipboardManager = androidx.compose.ui.platform.LocalClipboardManager.current
-    var showDialog by remember { mutableStateOf(value = false) }
+    var showDialog by remember { mutableStateOf(false) }
     var customName by remember { mutableStateOf("") }
-    var showLoginHint by remember { mutableStateOf(value = false) }
+    var showLoginHint by remember { mutableStateOf(false) }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -969,48 +929,31 @@ fun DeveloperSettingsScreen(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(16.dp)
+            .padding(vertical = 8.dp)
     ) {
-        Text(
-            text = matchaStringResource(R.string.online_mode),
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(bottom = 8.dp)
-        )
-        SettingsSwitchRow(
-            label = matchaStringResource(R.string.invisibility),
-            checked = invisibility,
-            onCheckedChange = { viewModel.setInvisibility(it) }
-        )
-        Text(
-            text = matchaStringResource(R.string.invisibility_desc),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(bottom = 16.dp)
-        )
-
-        SettingsSwitchRow(
-            label = matchaStringResource(R.string.experimental_features),
+        SettingsCategoryHeader(title = matchaStringResource(R.string.title_settings_developer))
+        SettingsSwitchItem(
+            title = matchaStringResource(R.string.experimental_features),
+            subtitle = matchaStringResource(R.string.experimental_features_desc),
             checked = experimentalFeatures,
             onCheckedChange = { viewModel.setExperimentalFeatures(it) }
         )
-        Text(
-            text = matchaStringResource(R.string.experimental_features_desc),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(bottom = 16.dp)
+        SettingsSwitchItem(
+            title = matchaStringResource(R.string.copy_raw_json),
+            subtitle = matchaStringResource(R.string.copy_raw_json_desc),
+            checked = copyRawJson,
+            onCheckedChange = { viewModel.setCopyRawJson(it) }
         )
 
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-        Spacer(modifier = Modifier.height(16.dp))
-
-        Text(
-            text = matchaStringResource(R.string.settings_background_notifications),
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold,
+        HorizontalDivider(
+            modifier = Modifier.padding(vertical = 8.dp),
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
         )
-        SettingsSwitchRow(
-            label = matchaStringResource(R.string.settings_background_notifications),
+
+        SettingsCategoryHeader(title = matchaStringResource(R.string.settings_background_notifications))
+        SettingsSwitchItem(
+            title = matchaStringResource(R.string.settings_background_notifications),
+            subtitle = matchaStringResource(R.string.settings_background_notifications_desc),
             checked = backgroundNotifications,
             onCheckedChange = { enabled ->
                 if (enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -1029,148 +972,98 @@ fun DeveloperSettingsScreen(
                 }
             }
         )
-        Text(
-            text = matchaStringResource(R.string.settings_background_notifications_desc),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(bottom = 16.dp)
+
+        HorizontalDivider(
+            modifier = Modifier.padding(vertical = 8.dp),
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
         )
 
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-        Spacer(modifier = Modifier.height(16.dp))
-
-        Text(
-            text = matchaStringResource(R.string.tracks_per_page_format, tracksPerPage),
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold,
-        )
-        Slider(
-            value = tracksPerPage.toFloat(),
-            onValueChange = { viewModel.setTracksPerPage(it.toInt()) },
-            valueRange = 50f..500f,
-            steps = 8,
-            modifier = Modifier.fillMaxWidth()
-        )
-        Text(
-            text = matchaStringResource(R.string.tracks_per_page_desc),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(bottom = 16.dp)
-        )
-
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-        Spacer(modifier = Modifier.height(16.dp))
-
-        Text(
-            text = matchaStringResource(R.string.client_name_label),
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(bottom = 8.dp)
-        )
+        SettingsCategoryHeader(title = matchaStringResource(R.string.client_name_label))
         Text(
             text = matchaStringResource(R.string.client_name_desc),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(bottom = 16.dp)
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
         )
 
         predefinedNames.forEach { name ->
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { viewModel.setClientName(name) }
-                    .padding(vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                RadioButton(
-                    selected = currentClientName == name,
-                    onClick = { viewModel.setClientName(name) }
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(text = name, style = MaterialTheme.typography.bodyLarge)
-            }
+            SettingsRadioItem(
+                title = name,
+                selected = currentClientName == name,
+                onClick = { viewModel.setClientName(name) }
+            )
         }
 
         val isCustom = !predefinedNames.contains(currentClientName)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable { showDialog = true }
-                .padding(vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            RadioButton(
-                selected = isCustom,
-                onClick = { showDialog = true }
+        SettingsRadioItem(
+            title = matchaStringResource(R.string.custom_name),
+            subtitle = if (isCustom) currentClientName else null,
+            selected = isCustom,
+            onClick = {
+                customName = if (isCustom) currentClientName else ""
+                showDialog = true
+            }
+        )
+
+        Spacer(modifier = Modifier.height(16.dp))
+        HorizontalDivider(
+            modifier = Modifier.padding(vertical = 8.dp),
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+        )
+
+        SettingsCategoryHeader(title = matchaStringResource(R.string.settings_trigger_crash))
+        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+            Text(
+                text = matchaStringResource(R.string.settings_trigger_crash_desc),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(bottom = 8.dp)
             )
-            Spacer(modifier = Modifier.width(8.dp))
-            Column {
-                Text(text = matchaStringResource(R.string.custom_name), style = MaterialTheme.typography.bodyLarge)
-                if (isCustom) {
-                    Text(
-                        text = currentClientName,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                }
+            Button(
+                onClick = { viewModel.triggerCrash() },
+                modifier = Modifier.fillMaxWidth(),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.errorContainer,
+                    contentColor = MaterialTheme.colorScheme.onErrorContainer
+                )
+            ) {
+                Icon(Icons.Default.BugReport, contentDescription = null)
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(matchaStringResource(R.string.settings_trigger_crash))
             }
         }
 
-        Spacer(modifier = Modifier.height(24.dp))
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
         Spacer(modifier = Modifier.height(16.dp))
+        HorizontalDivider(
+            modifier = Modifier.padding(vertical = 8.dp),
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+        )
 
-        Text(
-            text = matchaStringResource(R.string.settings_trigger_crash),
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(bottom = 8.dp)
-        )
-        Text(
-            text = matchaStringResource(R.string.settings_trigger_crash_desc),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(bottom = 16.dp)
-        )
-        Button(
-            onClick = { viewModel.triggerCrash() },
-            modifier = Modifier.fillMaxWidth(),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = MaterialTheme.colorScheme.errorContainer,
-                contentColor = MaterialTheme.colorScheme.onErrorContainer
+        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+            Text(
+                text = matchaStringResource(R.string.token_warning),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.padding(bottom = 8.dp)
             )
-        ) {
-            Icon(Icons.Default.BugReport, contentDescription = null)
-            Spacer(modifier = Modifier.width(8.dp))
-            Text(matchaStringResource(R.string.settings_trigger_crash))
-        }
 
-        Spacer(modifier = Modifier.height(24.dp))
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-        Spacer(modifier = Modifier.height(16.dp))
-
-        Text(
-            text = matchaStringResource(R.string.token_warning),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.error,
-            modifier = Modifier.padding(bottom = 8.dp)
-        )
-
-        Button(
-            onClick = {
-                viewModel.accessToken?.let {
-                    clipboardManager.setText(androidx.compose.ui.text.AnnotatedString(it))
-                }
-            },
-            modifier = Modifier.fillMaxWidth(),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                contentColor = MaterialTheme.colorScheme.onSecondaryContainer
-            )
-        ) {
-            Icon(Icons.Default.ContentCopy, contentDescription = null)
-            Spacer(modifier = Modifier.width(8.dp))
-            Text(matchaStringResource(R.string.copy_access_token))
+            Button(
+                onClick = {
+                    viewModel.accessToken?.let {
+                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                        clipboard.setPrimaryClip(android.content.ClipData.newPlainText("access_token", it))
+                    }
+                },
+                modifier = Modifier.fillMaxWidth(),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                )
+            ) {
+                Icon(Icons.Default.ContentCopy, contentDescription = null)
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(matchaStringResource(R.string.copy_access_token))
+            }
         }
     }
 
@@ -1183,7 +1076,7 @@ fun DeveloperSettingsScreen(
                 OutlinedTextField(
                     value = customName,
                     onValueChange = { customName = it },
-                    label = { Text(matchaStringResource(R.string.first_name)) },
+                    label = { Text(matchaStringResource(R.string.client_name_label)) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -1218,73 +1111,6 @@ fun DeveloperSettingsScreen(
                 }
             }
         )
-    }
-}
-
-@Composable
-private fun SettingsCategoryButton(
-    title: String,
-    subtitle: String,
-    icon: Any,
-    onClick: () -> Unit
-) {
-    Surface(
-        onClick = onClick,
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-        tonalElevation = 2.dp
-    ) {
-        Row(
-            modifier = Modifier
-                .padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(48.dp)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.primaryContainer),
-                contentAlignment = Alignment.Center
-            ) {
-                when (icon) {
-                    is ImageVector -> Icon(
-                        imageVector = icon,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(24.dp)
-                    )
-                    is Int -> Icon(
-                        painter = rememberAsyncImagePainter(
-                            model = ImageRequest.Builder(LocalContext.current)
-                                .data(icon)
-                                .build()
-                        ),
-                        contentDescription = null,
-                        tint = Color.Unspecified,
-                        modifier = Modifier.size(32.dp)
-                    )
-                }
-            }
-            Spacer(modifier = Modifier.width(16.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            Icon(
-                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
     }
 }
 
@@ -1338,82 +1164,419 @@ private fun AccentButton(
 }
 
 @Composable
-private fun SettingsRow(
-    label: String,
-    value: String,
-    onClick: (() -> Unit)? = null
+fun NsfwSettingsCard(
+    nsfwVisibility: NsfwVisibility,
+    nsfwHidingStyle: NsfwHidingStyle,
+    @Suppress("UNUSED_PARAMETER") serverNsfwTolerance: Int = 1,
+    onVisibilityChange: (NsfwVisibility) -> Unit,
+    onHidingStyleChange: (NsfwHidingStyle) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        shape = RoundedCornerShape(24.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+        tonalElevation = 2.dp
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Top
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .border(
+                            width = 1.5.dp,
+                            color = MaterialTheme.colorScheme.primary,
+                            shape = CircleShape
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "XXX",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = FontWeight.Black,
+                            letterSpacing = 0.5.sp
+                        ),
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+
+                Spacer(modifier = Modifier.width(12.dp))
+
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = matchaStringResource(R.string.settings_nsfw_card_title),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    val descText = matchaStringResource(R.string.settings_nsfw_card_desc)
+                    val annotatedDesc = remember(descText) {
+                        buildAnnotatedString {
+                            val targetWord = "boobs"
+                            val startIndex = descText.indexOf(targetWord, ignoreCase = true)
+                            if (startIndex != -1) {
+                                append(descText.substring(0, startIndex))
+                                pushStyle(SpanStyle(fontWeight = FontWeight.Bold, fontStyle = FontStyle.Italic))
+                                append(descText.substring(startIndex, startIndex + targetWord.length))
+                                pop()
+                                append(descText.substring(startIndex + targetWord.length))
+                            } else {
+                                append(descText)
+                            }
+                        }
+                    }
+                    Text(
+                        text = annotatedDesc,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(42.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.6f))
+                    .padding(3.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                val hideSelected = nsfwVisibility == NsfwVisibility.HIDE
+                val showSelected = nsfwVisibility == NsfwVisibility.SHOW
+
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clip(CircleShape)
+                        .background(if (hideSelected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
+                        .clickable { onVisibilityChange(NsfwVisibility.HIDE) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = matchaStringResource(R.string.settings_nsfw_visibility_hide),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = if (hideSelected) FontWeight.Bold else FontWeight.Medium,
+                        color = if (hideSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clip(CircleShape)
+                        .background(if (showSelected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
+                        .clickable { onVisibilityChange(NsfwVisibility.SHOW) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = matchaStringResource(R.string.settings_nsfw_visibility_show),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = if (showSelected) FontWeight.Bold else FontWeight.Medium,
+                        color = if (showSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(724f / 540f),
+                shape = RoundedCornerShape(22.dp),
+                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)
+            ) {
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    when {
+                        nsfwVisibility == NsfwVisibility.HIDE -> {
+                            MockPostPreviewContent(
+                                modifier = Modifier.fillMaxSize(),
+                                alpha = 0.35f
+                            )
+                            Icon(
+                                imageVector = Icons.Default.Block,
+                                contentDescription = null,
+                                modifier = Modifier.size(68.dp),
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        nsfwHidingStyle == NsfwHidingStyle.BLUR -> {
+                            MockPostPreviewContent(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .blur(14.dp),
+                                alpha = 0.45f
+                            )
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.VisibilityOff,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(46.dp),
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                                Spacer(modifier = Modifier.height(12.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth(0.63f)
+                                        .height(8.dp)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.primary)
+                                )
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth(0.35f)
+                                        .height(8.dp)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.primary)
+                                )
+                            }
+                        }
+                        nsfwHidingStyle == NsfwHidingStyle.FILL -> {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(14.dp)
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))
+                            )
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.VisibilityOff,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(46.dp),
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                                Spacer(modifier = Modifier.height(12.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth(0.63f)
+                                        .height(8.dp)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.primary)
+                                )
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth(0.35f)
+                                        .height(8.dp)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.primary)
+                                )
+                            }
+                        }
+                        else -> {
+                            MockPostPreviewContent(
+                                modifier = Modifier.fillMaxSize(),
+                                alpha = 0.85f
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))
+            Spacer(modifier = Modifier.height(12.dp))
+
+            val isMethodActive = nsfwVisibility == NsfwVisibility.SHOW
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .alpha(if (isMethodActive) 1f else 0.38f),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Apps,
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp),
+                    tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.8f)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = matchaStringResource(R.string.settings_nsfw_method),
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Spacer(modifier = Modifier.weight(1f))
+
+                Row(
+                    modifier = Modifier
+                        .height(34.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.6f))
+                        .padding(2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    val blurSelected = isMethodActive && nsfwHidingStyle == NsfwHidingStyle.BLUR
+                    val fillSelected = isMethodActive && nsfwHidingStyle == NsfwHidingStyle.FILL
+                    val noneSelected = isMethodActive && nsfwHidingStyle == NsfwHidingStyle.NONE
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .clip(CircleShape)
+                            .background(if (blurSelected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
+                            .clickable(enabled = isMethodActive) {
+                                onHidingStyleChange(NsfwHidingStyle.BLUR)
+                            }
+                            .padding(horizontal = 10.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = matchaStringResource(R.string.settings_nsfw_hiding_style_blur),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (blurSelected) FontWeight.Bold else FontWeight.Normal,
+                            color = if (blurSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .clip(CircleShape)
+                            .background(if (fillSelected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
+                            .clickable(enabled = isMethodActive) {
+                                onHidingStyleChange(NsfwHidingStyle.FILL)
+                            }
+                            .padding(horizontal = 10.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = matchaStringResource(R.string.settings_nsfw_hiding_style_fill),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (fillSelected) FontWeight.Bold else FontWeight.Normal,
+                            color = if (fillSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .clip(CircleShape)
+                            .background(if (noneSelected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
+                            .clickable(enabled = isMethodActive) {
+                                onHidingStyleChange(NsfwHidingStyle.NONE)
+                            }
+                            .padding(horizontal = 10.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = matchaStringResource(R.string.settings_nsfw_method_none),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (noneSelected) FontWeight.Bold else FontWeight.Normal,
+                            color = if (noneSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MockPostPreviewContent(
+    modifier: Modifier = Modifier,
+    alpha: Float = 1f
 ) {
     Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(enabled = onClick != null) { onClick?.invoke() }
-            .padding(vertical = 8.dp)
+        modifier = modifier
+            .fillMaxSize()
+            .padding(14.dp)
     ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Text(
-            text = value,
-            style = MaterialTheme.typography.bodyLarge
-        )
-        HorizontalDivider(
-            modifier = Modifier.padding(top = 8.dp),
-            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-        )
-    }
-}
-
-@Composable
-private fun SettingsActionRow(
-    label: String,
-    icon: ImageVector,
-    value: String? = null,
-    onClick: () -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable { onClick() }
-            .padding(vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                modifier = Modifier.size(24.dp),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(modifier = Modifier.width(16.dp))
-            Text(text = label, style = MaterialTheme.typography.bodyLarge)
+        // Author row
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primary.copy(alpha = alpha)),
+                contentAlignment = Alignment.Center
+            ) {}
+            Spacer(modifier = Modifier.width(10.dp))
+            Column {
+                Box(
+                    modifier = Modifier
+                        .width(96.dp)
+                        .height(8.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primary.copy(alpha = alpha))
+                )
+                Spacer(modifier = Modifier.height(5.dp))
+                Box(
+                    modifier = Modifier
+                        .width(68.dp)
+                        .height(8.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primary.copy(alpha = alpha * 0.5f))
+                )
+            }
+            Spacer(modifier = Modifier.weight(1f))
+            Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                repeat(3) {
+                    Box(
+                        modifier = Modifier
+                            .size(5.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primary.copy(alpha = alpha))
+                    )
+                }
+            }
         }
-        if (value != null) {
-            Text(
-                text = value,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-    }
-}
 
-@Composable
-private fun SettingsSwitchRow(
-    label: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        Text(text = label, style = MaterialTheme.typography.bodyLarge)
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
+        Spacer(modifier = Modifier.height(12.dp))
+
+        // Post text lines
+        Box(
+            modifier = Modifier
+                .fillMaxWidth(0.63f)
+                .height(8.dp)
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.primary.copy(alpha = alpha))
+        )
+        Spacer(modifier = Modifier.height(6.dp))
+        Box(
+            modifier = Modifier
+                .fillMaxWidth(0.40f)
+                .height(8.dp)
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.primary.copy(alpha = alpha))
+        )
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        // Post media image box
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .clip(RoundedCornerShape(16.dp))
+                .background(MaterialTheme.colorScheme.primary.copy(alpha = alpha))
+        )
     }
 }

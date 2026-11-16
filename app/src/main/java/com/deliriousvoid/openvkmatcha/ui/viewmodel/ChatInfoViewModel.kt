@@ -99,7 +99,9 @@ class ChatInfoViewModel(
                 )
             }
         } else {
-            initFromCache()
+            viewModelScope.launch {
+                initFromCache()
+            }
             if (isUserPeer) {
                 loadUserProfileAndGifts()
             } else {
@@ -146,7 +148,7 @@ class ChatInfoViewModel(
         }
     }
 
-    private fun initFromCache() {
+    private suspend fun initFromCache() {
         val cachedPeer = messagesRepository.getCachedPeerInfo(peerId)
         if (cachedPeer != null) {
             _uiState.update { state ->

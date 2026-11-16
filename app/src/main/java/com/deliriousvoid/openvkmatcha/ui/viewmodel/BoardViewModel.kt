@@ -61,7 +61,7 @@ class BoardViewModel(
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(BoardUiState(
-        isDeveloperMode = OpenVKMatchaApp.instance.getSharedPreferences("settings", Context.MODE_PRIVATE).getBoolean("experimental_features", false)
+        isDeveloperMode = OpenVKMatchaApp.instance.getSharedPreferences("settings", Context.MODE_PRIVATE).getBoolean(PrefKeys.EXPERIMENTAL_FEATURES, false)
     ))
     val uiState: StateFlow<BoardUiState> = _uiState
     

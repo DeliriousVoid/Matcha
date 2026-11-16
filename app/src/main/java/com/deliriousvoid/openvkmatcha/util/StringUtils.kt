@@ -38,4 +38,9 @@ object StringUtils {
         if (text == null) return null
         return text.replace(Regex("\\[(?:id|club|user)\\d+\\|([^]]+)\\]")) { it.groupValues[1] }
     }
+
+    fun isCopyRawJsonEnabled(context: android.content.Context = OpenVKMatchaApp.instance): Boolean {
+        val prefs = context.getSharedPreferences("settings", android.content.Context.MODE_PRIVATE)
+        return prefs.getBoolean("copy_raw_json", false)
+    }
 }

@@ -273,6 +273,26 @@ class FeedViewModel(
         }
     }
 
+    fun archivePost(post: Post) {
+        viewModelScope.launch {
+            feedRepository.archivePost(post.ownerId, post.id).onSuccess {
+                loadFeed(refresh = true)
+            }.onFailure { error ->
+                AppEvents.showSnackbar(error.message ?: OpenVKMatchaApp.instance.languageManager.getStringOrDefault(com.deliriousvoid.openvkmatcha.R.string.error_action_failed))
+            }
+        }
+    }
+
+    fun unarchivePost(post: Post) {
+        viewModelScope.launch {
+            feedRepository.unarchivePost(post.ownerId, post.id).onSuccess {
+                loadFeed(refresh = true)
+            }.onFailure { error ->
+                AppEvents.showSnackbar(error.message ?: OpenVKMatchaApp.instance.languageManager.getStringOrDefault(com.deliriousvoid.openvkmatcha.R.string.error_action_failed))
+            }
+        }
+    }
+
     fun votePoll(post: Post, answerIds: List<Int>) {
         val poll = post.poll ?: return
         viewModelScope.launch {
@@ -324,7 +344,9 @@ class FeedViewModel(
 
 data class MessagesUiState(
     val conversations: List<Conversation> = emptyList(),
+    val archivedConversations: List<Conversation> = emptyList(),
     val typingPeers: Map<Int, String> = emptyMap(),
+    val drafts: Map<Int, String> = emptyMap(),
     val isLoading: Boolean = false,
     val error: String? = null,
 )
@@ -336,25 +358,88 @@ class MessagesViewModel(
     private val longPollManager: com.deliriousvoid.openvkmatcha.util.LongPollManager,
 ) : ViewModel(), com.deliriousvoid.openvkmatcha.util.LongPollManager.OnLongPollEventListener {
 
-    private val _uiState = MutableStateFlow(MessagesUiState(isLoading = true))
+    private val _uiState = MutableStateFlow(MessagesUiState(isLoading = false))
     val uiState: StateFlow<MessagesUiState> = _uiState.asStateFlow()
+
+    var messagesListScrollIndex: Int = 0
+    var messagesListScrollOffset: Int = 0
+
+    var archivedListScrollIndex: Int = 0
+    var archivedListScrollOffset: Int = 0
 
     private var typingJobs = mutableMapOf<Int, Job>()
     private var typingExpirations = mutableMapOf<Int, MutableMap<Int, Long>>()
     private var typingUserNames = mutableMapOf<Int, MutableMap<Int, String>>()
+    private var draftsJob: Job? = null
 
     init {
         longPollManager.addListener(this)
-        loadConversations()
+        observeDrafts()
+        viewModelScope.launch {
+            val cachedConvs = messagesRepository.getCachedConversations()
+            if (cachedConvs.isNotEmpty()) {
+                _uiState.update { state ->
+                    updateStateWithConversations(state.copy(isLoading = false), cachedConvs)
+                }
+            }
+            loadConversations()
+        }
         viewModelScope.launch {
             com.deliriousvoid.openvkmatcha.util.AppEvents.conversationMuteEvents.collect { (peerId, isMuted) ->
                 _uiState.update { state ->
-                    val updated = state.conversations.map { conv ->
+                    val all = getAllConversations(state).map { conv ->
                         if (conv.peer.id == peerId) conv.copy(isMuted = isMuted) else conv
                     }
-                    state.copy(conversations = updated)
+                    updateStateWithConversations(state, all)
                 }
             }
+        }
+        viewModelScope.launch {
+            com.deliriousvoid.openvkmatcha.util.AppEvents.accountChanged.collect {
+                handleAccountChanged()
+            }
+        }
+    }
+
+    private fun observeDrafts() {
+        draftsJob?.cancel()
+        draftsJob = viewModelScope.launch {
+            messagesRepository.observeDrafts().collect { draftList ->
+                val currentUserId = messagesRepository.resolvePeerId(0)
+                val map = mutableMapOf<Int, String>()
+                draftList.forEach { draft ->
+                    if (draft.text.isNotBlank()) {
+                        map[draft.peerId] = draft.text
+                        if (draft.peerId == currentUserId && currentUserId > 0) {
+                            map[0] = draft.text
+                        } else if (draft.peerId == 0 && currentUserId > 0) {
+                            map[currentUserId] = draft.text
+                        }
+                    }
+                }
+                _uiState.update { it.copy(drafts = map) }
+            }
+        }
+    }
+
+    private fun handleAccountChanged() {
+        typingJobs.values.forEach { it.cancel() }
+        typingJobs.clear()
+        typingExpirations.clear()
+        typingUserNames.clear()
+
+        _uiState.value = MessagesUiState(isLoading = true)
+
+        observeDrafts()
+
+        viewModelScope.launch {
+            val cachedConvs = messagesRepository.getCachedConversations()
+            if (cachedConvs.isNotEmpty()) {
+                _uiState.update { state ->
+                    updateStateWithConversations(state.copy(isLoading = false), cachedConvs)
+                }
+            }
+            loadConversations(isRefresh = true)
         }
     }
 
@@ -363,20 +448,198 @@ class MessagesViewModel(
         longPollManager.removeListener(this)
     }
 
+    private fun getAllConversations(state: MessagesUiState): List<Conversation> {
+        return (state.conversations + state.archivedConversations).distinctBy { it.peer.id }
+    }
+
+    private fun processAndSortConversations(conversations: List<Conversation>): Pair<List<Conversation>, List<Conversation>> {
+        val pinnedIds = messagesRepository.getPinnedPeerIds()
+        val pinnedSet = pinnedIds.toSet()
+        val archivedIds = messagesRepository.getArchivedPeerIds()
+        val archivedSet = archivedIds.toSet()
+
+        val updatedConvs = conversations.map { conv ->
+            val isArch = archivedSet.contains(conv.peer.id) || archivedSet.any { isPeerMatch(it, conv.peer.id) }
+            val isPin = pinnedSet.contains(conv.peer.id) || pinnedSet.any { isPeerMatch(it, conv.peer.id) }
+            conv.copy(isArchived = isArch, isPinned = isPin)
+        }
+
+        val (archivedList, activeList) = updatedConvs.partition { it.isArchived }
+
+        val sortedPinned = pinnedIds.mapNotNull { id ->
+            activeList.find { isPeerMatch(it.peer.id, id) }?.copy(isPinned = true)
+        }.distinctBy { it.peer.id }
+
+        val sortedPinnedSet = sortedPinned.map { it.peer.id }.toSet()
+
+        val unpinned = activeList
+            .filter { conv -> !sortedPinnedSet.contains(conv.peer.id) && !pinnedSet.any { isPeerMatch(it, conv.peer.id) } }
+            .map { it.copy(isPinned = false) }
+            .sortedByDescending { it.lastMessageDate }
+
+        val sortedArchived = archivedList.sortedByDescending { it.lastMessageDate }
+
+        return Pair(sortedPinned + unpinned, sortedArchived)
+    }
+
+    private fun updateStateWithConversations(state: MessagesUiState, conversations: List<Conversation>): MessagesUiState {
+        val (active, archived) = processAndSortConversations(conversations)
+        return state.copy(conversations = active, archivedConversations = archived)
+    }
+
+    fun archiveConversations(peerIds: Set<Int>) {
+        messagesRepository.archiveConversations(peerIds)
+        _uiState.update { state ->
+            updateStateWithConversations(state, getAllConversations(state))
+        }
+    }
+
+    fun unarchiveConversations(peerIds: Set<Int>) {
+        messagesRepository.unarchiveConversations(peerIds)
+        _uiState.update { state ->
+            updateStateWithConversations(state, getAllConversations(state))
+        }
+    }
+
+    fun movePinnedChat(peerId: Int, delta: Int) {
+        val currentPinned = messagesRepository.getPinnedPeerIds().toMutableList()
+        val index = currentPinned.indexOf(peerId)
+        if (index != -1) {
+            val newIndex = (index + delta).coerceIn(0, currentPinned.size - 1)
+            if (newIndex != index) {
+                val item = currentPinned.removeAt(index)
+                currentPinned.add(newIndex, item)
+                messagesRepository.savePinnedPeerIds(currentPinned)
+                _uiState.update { state ->
+                    updateStateWithConversations(state, getAllConversations(state))
+                }
+            }
+        }
+    }
+
+    fun reorderPinnedChat(fromIndex: Int, toIndex: Int) {
+        val currentPinned = messagesRepository.getPinnedPeerIds().toMutableList()
+        if (fromIndex in currentPinned.indices && toIndex in currentPinned.indices && fromIndex != toIndex) {
+            val item = currentPinned.removeAt(fromIndex)
+            currentPinned.add(toIndex, item)
+            messagesRepository.savePinnedPeerIds(currentPinned)
+            _uiState.update { state ->
+                updateStateWithConversations(state, getAllConversations(state))
+            }
+        }
+    }
+
+    fun pinConversations(peerIds: Set<Int>) {
+        messagesRepository.pinConversations(peerIds)
+        _uiState.update { state ->
+            updateStateWithConversations(state, getAllConversations(state))
+        }
+    }
+
+    fun unpinConversations(peerIds: Set<Int>) {
+        messagesRepository.unpinConversations(peerIds)
+        _uiState.update { state ->
+            updateStateWithConversations(state, getAllConversations(state))
+        }
+    }
+
+    fun toggleMuteConversation(peerId: Int, isMuted: Boolean) {
+        viewModelScope.launch {
+            val nextMuted = !isMuted
+            messagesRepository.setSilenceMode(peerId, time = if (nextMuted) -1 else 0, sound = if (nextMuted) 0 else 1)
+                .onSuccess {
+                    com.deliriousvoid.openvkmatcha.util.AppEvents.notifyConversationMuted(peerId, nextMuted)
+                    _uiState.update { state ->
+                        val all = getAllConversations(state).map { conv ->
+                            if (conv.peer.id == peerId) conv.copy(isMuted = nextMuted) else conv
+                        }
+                        updateStateWithConversations(state, all)
+                    }
+                }
+        }
+    }
+
+    fun markConversationsAsRead(peerIds: Set<Int>) {
+        viewModelScope.launch {
+            peerIds.forEach { peerId ->
+                messagesRepository.markAsRead(peerId)
+            }
+            _uiState.update { state ->
+                val all = getAllConversations(state).map {
+                    if (peerIds.contains(it.peer.id)) it.copy(unreadCount = 0) else it
+                }
+                updateStateWithConversations(state, all)
+            }
+            AppEvents.emitRefreshNotifications()
+        }
+    }
+
+    fun markAllAsRead() {
+        viewModelScope.launch {
+            val unreadPeerIds = getAllConversations(_uiState.value).filter { it.unreadCount > 0 }.map { it.peer.id }.toSet()
+            if (unreadPeerIds.isNotEmpty()) {
+                unreadPeerIds.forEach { peerId ->
+                    messagesRepository.markAsRead(peerId)
+                }
+                _uiState.update { state ->
+                    val all = getAllConversations(state).map {
+                        if (unreadPeerIds.contains(it.peer.id)) it.copy(unreadCount = 0) else it
+                    }
+                    updateStateWithConversations(state, all)
+                }
+                AppEvents.emitRefreshNotifications()
+            }
+        }
+    }
+
+    fun deleteConversations(peerIds: Set<Int>) {
+        viewModelScope.launch {
+            peerIds.forEach { peerId ->
+                messagesRepository.deleteConversation(peerId)
+            }
+            _uiState.update { state ->
+                val all = getAllConversations(state).filter { !peerIds.contains(it.peer.id) }
+                updateStateWithConversations(state, all)
+            }
+        }
+    }
+
+    fun leaveChats(peerIds: Set<Int>) {
+        viewModelScope.launch {
+            peerIds.forEach { peerId ->
+                messagesRepository.leaveChat(peerId)
+            }
+            _uiState.update { state ->
+                val all = getAllConversations(state).filter { !peerIds.contains(it.peer.id) }
+                updateStateWithConversations(state, all)
+            }
+        }
+    }
+
+    fun blockUsers(peerIds: Set<Int>) {
+        viewModelScope.launch {
+            peerIds.forEach { peerId ->
+                if (peerId > 0) {
+                    profileRepository.banUser(peerId)
+                }
+            }
+        }
+    }
+
     fun loadConversations(isRefresh: Boolean = false) {
         if (settingsViewModel.offlineMode.value) {
             _uiState.update { it.copy(isLoading = false) }
             return
         }
         viewModelScope.launch {
-            if (isRefresh || _uiState.value.conversations.isEmpty()) {
+            if (_uiState.value.conversations.isEmpty() && _uiState.value.archivedConversations.isEmpty()) {
                 _uiState.update { it.copy(isLoading = true, error = null) }
             }
             messagesRepository.loadConversations(offset = 0, count = 50)
                 .onSuccess { fetchedConversations ->
                     val currentUserId = com.deliriousvoid.openvkmatcha.OpenVKMatchaApp.instance.accountManager.getCurrentAccount()?.userId?.toIntOrNull() ?: 0
                     val hasPeer0 = fetchedConversations.any { it.peer.id == 0 || (currentUserId > 0 && it.peer.id == currentUserId) }
-                    val finalFetched = if (!hasPeer0) {
+                    val baseList = if (!hasPeer0) {
                         val savedFromApi = messagesRepository.getConversationsById(listOf(0)).getOrNull()?.firstOrNull()
                         val savedConv = savedFromApi ?: com.deliriousvoid.openvkmatcha.data.model.Conversation(
                             peer = com.deliriousvoid.openvkmatcha.data.model.Peer(
@@ -393,9 +656,24 @@ class MessagesViewModel(
                     } else {
                         fetchedConversations
                     }
+
+                    val archivedIds = messagesRepository.getArchivedPeerIds()
+                    val currentAll = getAllConversations(_uiState.value)
+                    val existingIds = (baseList.map { it.peer.id } + currentAll.map { it.peer.id }).toSet()
+                    val missingArchivedIds = archivedIds.filter { id ->
+                        !existingIds.contains(id) && !existingIds.any { isPeerMatch(it, id) }
+                    }
+
+                    val extraArchived = if (missingArchivedIds.isNotEmpty()) {
+                        messagesRepository.getConversationsById(missingArchivedIds).getOrDefault(emptyList())
+                    } else emptyList()
+
+                    val allFetched = (baseList + extraArchived).distinctBy { it.peer.id }
+
                     _uiState.update { state ->
-                        val merged = finalFetched.map { fetched ->
-                            val local = state.conversations.find { it.peer.id == fetched.peer.id }
+                        val curAll = getAllConversations(state)
+                        val merged = allFetched.map { fetched ->
+                            val local = curAll.find { isPeerMatch(it.peer.id, fetched.peer.id) }
                             if (local != null && local.lastMessageId > fetched.lastMessageId) {
                                 fetched.copy(
                                     lastMessage = local.lastMessage,
@@ -412,11 +690,17 @@ class MessagesViewModel(
                                 fetched
                             }
                         }
-                        state.copy(conversations = merged, isLoading = false)
+                        val allMerged = (merged + curAll.filter { cur -> merged.none { isPeerMatch(it.peer.id, cur.peer.id) } })
+                        updateStateWithConversations(state.copy(isLoading = false), allMerged)
                     }
                 }
                 .onFailure { error ->
-                    _uiState.update { it.copy(isLoading = false, error = error.message) }
+                    _uiState.update { state ->
+                        state.copy(
+                            isLoading = false,
+                            error = if (state.conversations.isEmpty() && state.archivedConversations.isEmpty()) error.message else null
+                        )
+                    }
                 }
         }
     }
@@ -425,9 +709,10 @@ class MessagesViewModel(
         viewModelScope.launch {
             messagesRepository.markAsRead(peerId).onSuccess {
                 _uiState.update { state ->
-                    state.copy(conversations = state.conversations.map {
+                    val all = getAllConversations(state).map {
                         if (it.peer.id == peerId) it.copy(unreadCount = 0) else it
-                    })
+                    }
+                    updateStateWithConversations(state, all)
                 }
                 AppEvents.emitRefreshNotifications()
             }
@@ -438,7 +723,8 @@ class MessagesViewModel(
         viewModelScope.launch {
             messagesRepository.deleteConversation(peerId).onSuccess {
                 _uiState.update { state ->
-                    state.copy(conversations = state.conversations.filter { it.peer.id != peerId })
+                    val all = getAllConversations(state).filter { it.peer.id != peerId }
+                    updateStateWithConversations(state, all)
                 }
             }
         }
@@ -448,7 +734,8 @@ class MessagesViewModel(
         viewModelScope.launch {
             messagesRepository.leaveChat(peerId).onSuccess {
                 _uiState.update { state ->
-                    state.copy(conversations = state.conversations.filter { it.peer.id != peerId })
+                    val all = getAllConversations(state).filter { it.peer.id != peerId }
+                    updateStateWithConversations(state, all)
                 }
             }
         }
@@ -464,19 +751,19 @@ class MessagesViewModel(
     override fun onNewMessage(messageId: Int, peerId: Int, timestamp: Long, text: String, fromId: Int, isOut: Boolean) {
         _uiState.update { state ->
             val preview = if (isOut) "Вы: $text" else text
-            val existingIndex = state.conversations.indexOfFirst { isPeerMatch(it.peer.id, peerId) }
+            val all = getAllConversations(state).toMutableList()
+            val existingIndex = all.indexOfFirst { isPeerMatch(it.peer.id, peerId) }
             if (existingIndex != -1) {
-                val existing = state.conversations[existingIndex]
+                val existing = all[existingIndex]
                 val updated = existing.copy(
                     lastMessage = preview.ifBlank { "[Вложение]" },
                     lastMessageDate = if (timestamp > 10000000000L) timestamp / 1000 else timestamp,
                     lastMessageId = messageId,
                     unreadCount = if (isOut) existing.unreadCount else existing.unreadCount + 1
                 )
-                val newList = state.conversations.toMutableList()
-                newList.removeAt(existingIndex)
-                newList.add(0, updated)
-                state.copy(conversations = newList)
+                all.removeAt(existingIndex)
+                all.add(0, updated)
+                updateStateWithConversations(state, all)
             } else {
                 state
             }
@@ -485,10 +772,35 @@ class MessagesViewModel(
     }
 
     override fun onIncomingMessagesRead(peerId: Int, localId: Int) {
+        onIncomingMessagesRead(peerId, localId, -1)
+    }
+
+    override fun onIncomingMessagesRead(peerId: Int, localId: Int, count: Int) {
         _uiState.update { state ->
-            state.copy(conversations = state.conversations.map {
-                if (isPeerMatch(it.peer.id, peerId)) it.copy(unreadCount = 0) else it
-            })
+            val all = getAllConversations(state).map { conv ->
+                if (isPeerMatch(conv.peer.id, peerId)) conv.copy(unreadCount = if (count >= 0) count else 0) else conv
+            }
+            updateStateWithConversations(state, all)
+        }
+    }
+
+    override fun onOutgoingMessagesRead(peerId: Int, localId: Int) {
+        onOutgoingMessagesRead(peerId, localId, -1)
+    }
+
+    override fun onOutgoingMessagesRead(peerId: Int, localId: Int, count: Int) {
+        _uiState.update { state ->
+            val all = getAllConversations(state).map { conv ->
+                if (isPeerMatch(conv.peer.id, peerId)) {
+                    val updatedOutRead = if (count == 0) {
+                        maxOf(conv.outRead, conv.lastMessageId)
+                    } else {
+                        maxOf(conv.outRead, localId)
+                    }
+                    conv.copy(outRead = updatedOutRead)
+                } else conv
+            }
+            updateStateWithConversations(state, all)
         }
     }
 
@@ -588,7 +900,8 @@ class MessagesViewModel(
 
 sealed class ChatScrollEvent {
     object ScrollToBottom : ChatScrollEvent()
-    data class JumpToId(val id: Int, val isSmooth: Boolean) : ChatScrollEvent()
+    object ScrollToBottomIfAtBottom : ChatScrollEvent()
+    data class JumpToId(val id: Int, val isSmooth: Boolean, val highlight: Boolean = true) : ChatScrollEvent()
 }
 
 data class ChatUiState(
@@ -617,6 +930,10 @@ data class ChatUiState(
     val recentStickers: List<com.deliriousvoid.openvkmatcha.data.model.StickerItem> = emptyList(),
     val isLoadingStickers: Boolean = false,
     val canSendMessages: Boolean = true,
+    val isSearchMode: Boolean = false,
+    val searchQuery: String = "",
+    val searchResultIds: List<Int> = emptyList(),
+    val currentSearchIndex: Int = -1,
 )
 
 class ChatViewModel(
@@ -627,25 +944,50 @@ class ChatViewModel(
     private val peerId: Int,
 ) : ViewModel(), com.deliriousvoid.openvkmatcha.util.LongPollManager.OnLongPollEventListener {
 
-    private val _uiState = MutableStateFlow(ChatUiState(isLoading = true))
+    private val _uiState = MutableStateFlow(ChatUiState(isLoading = false))
     val uiState: StateFlow<ChatUiState> = _uiState.asStateFlow()
 
-    private val _scrollEvents = MutableSharedFlow<ChatScrollEvent>(extraBufferCapacity = 1)
+    private val _scrollEvents = MutableSharedFlow<ChatScrollEvent>(extraBufferCapacity = 8, onBufferOverflow = kotlinx.coroutines.channels.BufferOverflow.DROP_OLDEST)
     val scrollEvents = _scrollEvents.asSharedFlow()
 
     private var typingJob: Job? = null
     private var lastTypingActivitySentAt = 0L
     private var positionSaveJob: Job? = null
+    private var searchJob: Job? = null
+    private var draftSaveJob: Job? = null
+    private var pendingDraftReplyId: Int? = null
+    private var lastMarkedAsReadTime = 0L
 
     init {
         longPollManager.addListener(this)
         loadPeerInfo()
-        initFromCache()
-        loadMessages(isRefresh = true)
+        viewModelScope.launch {
+            initFromCache()
+            loadDraft()
+            loadMessages(isRefresh = true)
+        }
         checkPendingForward()
     }
 
-    private fun initFromCache() {
+    private suspend fun loadDraft() {
+        val draft = messagesRepository.getDraft(peerId) ?: return
+        if (_uiState.value.inputText.isEmpty() && _uiState.value.editingMessage == null) {
+            val replyMsg = if (draft.replyToMessageId != null) {
+                _uiState.value.messages.find { it.id == draft.replyToMessageId }
+            } else null
+            if (replyMsg == null && draft.replyToMessageId != null) {
+                pendingDraftReplyId = draft.replyToMessageId
+            }
+            _uiState.update { state ->
+                state.copy(
+                    inputText = draft.text,
+                    replyingTo = state.replyingTo ?: replyMsg
+                )
+            }
+        }
+    }
+
+    private suspend fun initFromCache() {
         val cachedPeer = messagesRepository.getCachedPeerInfo(peerId)
         val cached = messagesRepository.getCachedHistory(peerId)
         val savedPos = messagesRepository.getVisiblePosition(peerId)
@@ -664,23 +1006,58 @@ class ChatViewModel(
                 )
             }
             if (savedPos != null) {
-                _scrollEvents.tryEmit(ChatScrollEvent.JumpToId(savedPos, isSmooth = false))
+                _scrollEvents.tryEmit(ChatScrollEvent.JumpToId(savedPos, isSmooth = false, highlight = false))
             }
+        } else {
+            _uiState.update { it.copy(isLoading = true) }
         }
     }
 
-    fun onMessageVisible(messageId: Int) {
+    fun onMessageVisible(index: Int, messageId: Int) {
         if (messageId <= 0) return
+        
+        val message = _uiState.value.messages.getOrNull(index)
+        if (message != null && message.id == messageId && !message.isOutgoing && !message.isRead) {
+            _uiState.update { state ->
+                state.copy(messages = state.messages.map {
+                    if (!it.isOutgoing && !it.isRead && it.id <= messageId) it.copy(isRead = true) else it
+                })
+            }
+            val now = System.currentTimeMillis()
+            if (now - lastMarkedAsReadTime > 2000) {
+                lastMarkedAsReadTime = now
+                viewModelScope.launch {
+                    messagesRepository.markAsRead(peerId).onSuccess {
+                        AppEvents.emitRefreshNotifications()
+                    }
+                }
+            }
+        }
+        
         positionSaveJob?.cancel()
         positionSaveJob = viewModelScope.launch {
             delay(500)
-            messagesRepository.saveVisiblePosition(peerId, messageId)
+            if (index <= 1) {
+                messagesRepository.clearVisiblePosition(peerId)
+            } else {
+                messagesRepository.saveVisiblePosition(peerId, messageId)
+            }
         }
     }
 
     override fun onCleared() {
         super.onCleared()
         longPollManager.removeListener(this)
+        draftSaveJob?.cancel()
+        if (_uiState.value.editingMessage == null) {
+            val text = _uiState.value.inputText
+            val replyId = _uiState.value.replyingTo?.id
+            if (text.isBlank() && replyId == null) {
+                messagesRepository.deleteDraftAsync(peerId)
+            } else {
+                messagesRepository.saveDraftAsync(peerId, text.trimEnd(), replyId)
+            }
+        }
     }
 
     private fun loadPeerInfo() {
@@ -696,18 +1073,23 @@ class ChatViewModel(
                 messagesRepository.savePeerInfo(peer)
             } else if (peerId > 0 && peerId < 2000000000) {
                 profileRepository.loadProfile(peerId.toString()).onSuccess { userProfile ->
-                    val peer = com.deliriousvoid.openvkmatcha.data.model.Peer(
-                        id = peerId,
-                        type = com.deliriousvoid.openvkmatcha.data.model.PeerType.USER,
-                        title = userProfile.fullName,
-                        photo = userProfile.photo200.ifBlank { userProfile.photo50 },
-                        online = userProfile.online,
-                        mobileOnline = userProfile.mobileOnline,
-                        verified = userProfile.verified,
-                        lastSeen = userProfile.lastSeen
-                    )
-                    _uiState.update { it.copy(peer = peer) }
-                    messagesRepository.savePeerInfo(peer)
+                    _uiState.update { state ->
+                        val effectiveLastSeen = userProfile.lastSeen ?: state.peer?.lastSeen
+                        val peer = com.deliriousvoid.openvkmatcha.data.model.Peer(
+                            id = peerId,
+                            type = com.deliriousvoid.openvkmatcha.data.model.PeerType.USER,
+                            title = userProfile.fullName,
+                            photo = userProfile.photo200.ifBlank { userProfile.photo50 },
+                            online = userProfile.online,
+                            mobileOnline = userProfile.mobileOnline,
+                            verified = userProfile.verified,
+                            lastSeen = effectiveLastSeen
+                        )
+                        viewModelScope.launch {
+                            messagesRepository.savePeerInfo(peer)
+                        }
+                        state.copy(peer = peer)
+                    }
                 }.onFailure {
                     fetchPeerFromConversations()
                 }
@@ -767,13 +1149,19 @@ class ChatViewModel(
                     chatState != "left" && chatState != "kicked"
                 } else true
                 _uiState.update { state ->
+                    val effectiveLastSeen = conv.peer.lastSeen ?: state.peer?.lastSeen
+                    val updatedPeer = conv.peer.copy(
+                        lastSeen = effectiveLastSeen
+                    )
+                    viewModelScope.launch {
+                        messagesRepository.savePeerInfo(updatedPeer)
+                    }
                     state.copy(
-                        peer = conv.peer,
+                        peer = updatedPeer,
                         isMuted = conv.isMuted,
                         canSendMessages = canSend
                     )
                 }
-                messagesRepository.savePeerInfo(conv.peer)
             }
         }
     }
@@ -781,6 +1169,20 @@ class ChatViewModel(
     fun updateInput(text: String) {
         _uiState.update { it.copy(inputText = text) }
         sendTypingActivity()
+        scheduleDraftSave(text, _uiState.value.replyingTo?.id)
+    }
+
+    private fun scheduleDraftSave(text: String, replyToMessageId: Int?) {
+        if (_uiState.value.editingMessage != null) return
+        draftSaveJob?.cancel()
+        draftSaveJob = viewModelScope.launch {
+            delay(250)
+            if (text.isBlank() && replyToMessageId == null) {
+                messagesRepository.deleteDraft(peerId)
+            } else {
+                messagesRepository.saveDraft(peerId, text.trimEnd(), replyToMessageId)
+            }
+        }
     }
 
     private fun sendTypingActivity() {
@@ -833,37 +1235,44 @@ class ChatViewModel(
                 _uiState.update { state ->
                     val rawRealMessages = parsed.messages
                     val realMessages = rawRealMessages.map { real ->
-                        if (real.isOutgoing && (real.attachments.isEmpty() || real.replyMessage == null || real.fwdMessages.isEmpty())) {
-                            val pendingMatch = state.messages.find { pending ->
-                                pending.id < 0 && (
-                                    (pending.text.isNotBlank() && real.text == pending.text) ||
-                                    (pending.text.isBlank() && real.text.isBlank()) ||
-                                    (pending.stickerId != null && real.stickerId == pending.stickerId) ||
-                                    (pending.attachments.isNotEmpty() && real.attachments.isNotEmpty()) ||
-                                    (pending.fwdMessages.isNotEmpty() && real.fwdMessages.isNotEmpty()) ||
-                                    (kotlin.math.abs(real.date - pending.date) < 25)
-                                )
+                        val existingMatch = state.messages.find { existing ->
+                            (existing.id == real.id) || (existing.id < 0 && real.isOutgoing && (
+                                (existing.text.isNotBlank() && (real.text == existing.text || real.text == "[Вложение]" || real.text.trim() == existing.text.trim())) ||
+                                (existing.text.isBlank() && (real.text.isBlank() || real.text == "[Вложение]")) ||
+                                (existing.stickerId != null) ||
+                                (existing.attachments.isNotEmpty()) ||
+                                (existing.replyMessage != null) ||
+                                (existing.fwdMessages.isNotEmpty()) ||
+                                (kotlin.math.abs(real.date - existing.date) < 60)
+                            ))
+                        }
+                        if (existingMatch != null) {
+                            val mergedText = if (real.text.isBlank() && existingMatch.text.isNotBlank()) existingMatch.text else real.text
+                            val mergedAttachments = if (real.attachments.isEmpty()) {
+                                existingMatch.attachments
+                            } else {
+                                val hasBlankStickerUrl = real.attachments.any { it is com.deliriousvoid.openvkmatcha.data.model.MessageAttachment.Sticker && it.url.isBlank() }
+                                if (hasBlankStickerUrl && existingMatch.attachments.isNotEmpty()) existingMatch.attachments else real.attachments
                             }
-                            if (pendingMatch != null) {
-                                real.copy(
-                                    text = if (real.text.isBlank() && pendingMatch.text.isNotBlank()) pendingMatch.text else real.text,
-                                    attachments = if (real.attachments.isEmpty()) pendingMatch.attachments else real.attachments,
-                                    replyMessage = real.replyMessage ?: pendingMatch.replyMessage,
-                                    fwdMessages = if (real.fwdMessages.isEmpty()) pendingMatch.fwdMessages else real.fwdMessages,
-                                    stickerId = real.stickerId ?: pendingMatch.stickerId
-                                )
-                            } else real
+                            val mergedStickerId = real.stickerId ?: existingMatch.stickerId
+                            real.copy(
+                                text = mergedText,
+                                attachments = mergedAttachments,
+                                replyMessage = real.replyMessage ?: existingMatch.replyMessage,
+                                fwdMessages = if (real.fwdMessages.isEmpty()) existingMatch.fwdMessages else real.fwdMessages,
+                                stickerId = mergedStickerId
+                            )
                         } else real
                     }
                     val pendingMessages = state.messages.filter { pending ->
                         if (pending.id >= 0) return@filter false
                         val isMatched = realMessages.any { real ->
                             real.isOutgoing && (
-                                (pending.text.isNotBlank() && real.text == pending.text) ||
+                                (pending.text.isNotBlank() && (real.text == pending.text || real.text == "[Вложение]" || real.text.trim() == pending.text.trim())) ||
                                 (pending.stickerId != null && real.stickerId == pending.stickerId) ||
                                 (pending.attachments.isNotEmpty() && real.attachments.isNotEmpty()) ||
                                 (pending.fwdMessages.isNotEmpty() && real.fwdMessages.isNotEmpty()) ||
-                                (kotlin.math.abs(real.date - pending.date) < 25)
+                                (kotlin.math.abs(real.date - pending.date) < 60)
                             )
                         }
                         !isMatched
@@ -883,6 +1292,14 @@ class ChatViewModel(
                         hasMore = parsed.messages.size >= 40
                     )
                 }
+                val pendingReplyId = pendingDraftReplyId
+                if (pendingReplyId != null && _uiState.value.replyingTo == null) {
+                    val foundReply = _uiState.value.messages.find { it.id == pendingReplyId }
+                    if (foundReply != null) {
+                        _uiState.update { it.copy(replyingTo = foundReply) }
+                        pendingDraftReplyId = null
+                    }
+                }
                 if (isInitial && savedPos == null) {
                     _scrollEvents.tryEmit(ChatScrollEvent.ScrollToBottom)
                 }
@@ -892,7 +1309,13 @@ class ChatViewModel(
                     }
                 }
             }.onFailure { error ->
-                _uiState.update { it.copy(isLoading = false, isLoadingMore = false, error = error.message) }
+                _uiState.update { state ->
+                    state.copy(
+                        isLoading = false,
+                        isLoadingMore = false,
+                        error = if (state.messages.isEmpty()) error.message else null
+                    )
+                }
             }
         }
     }
@@ -953,18 +1376,28 @@ class ChatViewModel(
         if (text.isBlank() && pendingAttachments.isEmpty() && forwardedMessages.isEmpty()) return
 
         viewModelScope.launch {
-            val tempId = -System.currentTimeMillis().toInt()
+            val tempId = -kotlin.math.abs(kotlin.random.Random.nextInt(1, 1_000_000_000))
             val currentUserId = profileRepository.loadCurrentUser().getOrNull()?.id ?: 0
 
-            val previewAttachments = pendingAttachments.mapNotNull { pending ->
+            val previewAttachments = pendingAttachments.map { pending ->
                 when (pending.type) {
-                    com.deliriousvoid.openvkmatcha.data.model.AttachmentType.PHOTO -> {
+                    com.deliriousvoid.openvkmatcha.data.model.AttachmentType.PHOTO,
+                    com.deliriousvoid.openvkmatcha.data.model.AttachmentType.GRAFFITI -> {
                         com.deliriousvoid.openvkmatcha.data.model.MessageAttachment.Photo(
                             id = tempId,
                             ownerId = currentUserId,
                             url = pending.uri?.toString() ?: pending.attachmentString ?: "",
                             width = 1000,
                             height = 1000
+                        )
+                    }
+                    com.deliriousvoid.openvkmatcha.data.model.AttachmentType.VIDEO -> {
+                        com.deliriousvoid.openvkmatcha.data.model.MessageAttachment.Video(
+                            id = tempId,
+                            ownerId = currentUserId,
+                            title = pending.name,
+                            duration = 0,
+                            thumbnailUrl = pending.uri?.toString()
                         )
                     }
                     com.deliriousvoid.openvkmatcha.data.model.AttachmentType.AUDIO -> {
@@ -989,7 +1422,6 @@ class ChatViewModel(
                             url = pending.uri?.toString()
                         )
                     }
-                    else -> null
                 }
             }
 
@@ -1001,6 +1433,7 @@ class ChatViewModel(
                 date = System.currentTimeMillis() / 1000,
                 isOutgoing = true,
                 isRead = false,
+                isSending = true,
                 attachments = previewAttachments,
                 replyMessage = replyingTo,
                 fwdMessages = forwardedMessages
@@ -1017,6 +1450,8 @@ class ChatViewModel(
                     error = null
                 )
             }
+            draftSaveJob?.cancel()
+            messagesRepository.deleteDraftAsync(peerId)
             _scrollEvents.tryEmit(ChatScrollEvent.ScrollToBottom)
 
             val attachmentStrings = mutableListOf<String>()
@@ -1060,9 +1495,37 @@ class ChatViewModel(
                 forwardMessages = forwardParam,
                 attachments = attachmentsParam
             )
-                .onSuccess {
-                    _uiState.update { it.copy(isSending = false) }
-                    loadMessages(isRefresh = true)
+                .onSuccess { responseJson ->
+                    val sentId = responseJson.optInt("response", 0).takeIf { it > 0 }
+                        ?: responseJson.optJSONObject("response")?.optInt("message_id", 0)?.takeIf { it > 0 }
+                        ?: responseJson.optJSONArray("response")?.optJSONObject(0)?.optInt("message_id", 0)?.takeIf { it > 0 }
+                    val cmid = responseJson.optJSONObject("response")?.optInt("conversation_message_id", 0)?.takeIf { it > 0 }
+                        ?: responseJson.optJSONArray("response")?.optJSONObject(0)?.optInt("conversation_message_id", 0)?.takeIf { it > 0 }
+
+                    _uiState.update { state ->
+                        val updatedMessages = if (sentId != null && sentId > 0) {
+                            val tempMsg = state.messages.find { it.id == tempId }
+                            if (state.messages.any { it.id == sentId }) {
+                                state.messages.filter { it.id != tempId }.map { msg ->
+                                    if (msg.id == sentId && tempMsg != null) {
+                                        msg.copy(
+                                            isSending = false,
+                                            replyMessage = msg.replyMessage ?: tempMsg.replyMessage,
+                                            attachments = if (msg.attachments.isEmpty()) tempMsg.attachments else msg.attachments,
+                                            fwdMessages = if (msg.fwdMessages.isEmpty()) tempMsg.fwdMessages else msg.fwdMessages,
+                                            stickerId = msg.stickerId ?: tempMsg.stickerId,
+                                            conversationMessageId = cmid ?: msg.conversationMessageId ?: tempMsg.conversationMessageId
+                                        )
+                                    } else msg
+                                }
+                            } else {
+                                state.messages.map { msg ->
+                                    if (msg.id == tempId) msg.copy(id = sentId, conversationMessageId = cmid ?: msg.conversationMessageId, isSending = false) else msg
+                                }
+                            }
+                        } else state.messages
+                        state.copy(isSending = false, messages = sortMessages(updatedMessages))
+                    }
                 }
                 .onFailure { error ->
                     _uiState.update { state ->
@@ -1078,7 +1541,7 @@ class ChatViewModel(
 
     fun sendSticker(sticker: com.deliriousvoid.openvkmatcha.data.model.StickerItem) {
         viewModelScope.launch {
-            val tempId = -System.currentTimeMillis().toInt()
+            val tempId = -kotlin.math.abs(kotlin.random.Random.nextInt(1, 1_000_000_000))
             val currentUserId = profileRepository.loadCurrentUser().getOrNull()?.id ?: 0
 
             val stickerAtt = com.deliriousvoid.openvkmatcha.data.model.MessageAttachment.Sticker(
@@ -1095,6 +1558,7 @@ class ChatViewModel(
                 date = System.currentTimeMillis() / 1000,
                 isOutgoing = true,
                 isRead = false,
+                isSending = true,
                 attachments = listOf(stickerAtt),
                 stickerId = sticker.id
             )
@@ -1108,9 +1572,27 @@ class ChatViewModel(
             _scrollEvents.tryEmit(ChatScrollEvent.ScrollToBottom)
 
             messagesRepository.sendMessage(peerId, text = "", stickerId = sticker.id)
-                .onSuccess {
-                    _uiState.update { it.copy(isSending = false) }
-                    loadMessages(isRefresh = true)
+                .onSuccess { responseJson ->
+                    val sentId = responseJson.optInt("response", 0).takeIf { it > 0 }
+                        ?: responseJson.optJSONObject("response")?.optInt("message_id", 0)?.takeIf { it > 0 }
+                        ?: responseJson.optJSONArray("response")?.optJSONObject(0)?.optInt("message_id", 0)?.takeIf { it > 0 }
+                    val cmid = responseJson.optJSONObject("response")?.optInt("conversation_message_id", 0)?.takeIf { it > 0 }
+                        ?: responseJson.optJSONArray("response")?.optJSONObject(0)?.optInt("conversation_message_id", 0)?.takeIf { it > 0 }
+
+                    _uiState.update { state ->
+                        val updatedMessages = if (sentId != null && sentId > 0) {
+                            if (state.messages.any { it.id == sentId }) {
+                                state.messages.filter { it.id != tempId }.map { msg ->
+                                    if (msg.id == sentId && cmid != null) msg.copy(conversationMessageId = cmid) else msg
+                                }
+                            } else {
+                                state.messages.map { msg ->
+                                    if (msg.id == tempId) msg.copy(id = sentId, conversationMessageId = cmid ?: msg.conversationMessageId, isSending = false) else msg
+                                }
+                            }
+                        } else state.messages
+                        state.copy(isSending = false, messages = sortMessages(updatedMessages))
+                    }
                 }
                 .onFailure { error ->
                     _uiState.update { state ->
@@ -1162,10 +1644,12 @@ class ChatViewModel(
 
     fun startReply(message: ChatMessage) {
         _uiState.update { it.copy(replyingTo = message, forwardedMessages = emptyList(), editingMessage = null) }
+        scheduleDraftSave(_uiState.value.inputText, message.id)
     }
 
     fun cancelReply() {
         _uiState.update { it.copy(replyingTo = null) }
+        scheduleDraftSave(_uiState.value.inputText, null)
     }
 
     fun checkPendingForward() {
@@ -1247,71 +1731,159 @@ class ChatViewModel(
 
     fun jumpToMessage(targetId: Int) {
         if (targetId <= 0) return
-        val index = _uiState.value.messages.indexOfFirst { it.id == targetId }
-        if (index != -1) {
-            _scrollEvents.tryEmit(ChatScrollEvent.JumpToId(targetId, isSmooth = true))
-        } else {
-            viewModelScope.launch {
-                _uiState.update { it.copy(isLoading = true, jumpSourceId = _uiState.value.messages.firstOrNull()?.id, isJumped = true) }
-                val requestedOffset = -(40 / 2) // -20 offset centered around targetId
-                messagesRepository.loadHistory(peerId, offset = requestedOffset, count = 40, startMessageId = targetId)
-                    .onSuccess { parsed ->
-                        _uiState.update { state ->
-                            val merged = sortMessages(parsed.messages + state.messages)
-                            state.copy(
-                                messages = merged,
-                                authors = state.authors + parsed.authors,
-                                isLoading = false
-                            )
-                        }
-                        _scrollEvents.tryEmit(ChatScrollEvent.JumpToId(targetId, isSmooth = false))
-                    }
-                    .onFailure { error ->
-                        _uiState.update { it.copy(isLoading = false, error = error.message) }
-                    }
+        if (_uiState.value.jumpSourceId == null) {
+            val currentVisibleId = _uiState.value.messages.firstOrNull()?.id
+            if (currentVisibleId != null && currentVisibleId > 0) {
+                _uiState.update { it.copy(jumpSourceId = currentVisibleId) }
             }
+        }
+        val existingIndex = _uiState.value.messages.indexOfFirst { it.id == targetId }
+        if (existingIndex != -1) {
+            _scrollEvents.tryEmit(ChatScrollEvent.JumpToId(targetId, isSmooth = true, highlight = true))
+            return
+        }
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoading = true, isJumped = true) }
+            val cachedAround = messagesRepository.getCachedHistoryAround(peerId, targetId, radius = 20)
+            if (cachedAround != null && cachedAround.messages.any { it.id == targetId }) {
+                _uiState.update { state ->
+                    val merged = sortMessages(cachedAround.messages + state.messages)
+                    state.copy(
+                        messages = merged,
+                        authors = state.authors + cachedAround.authors,
+                        isLoading = false
+                    )
+                }
+                _scrollEvents.tryEmit(ChatScrollEvent.JumpToId(targetId, isSmooth = true, highlight = true))
+                return@launch
+            }
+
+            messagesRepository.loadHistory(peerId, offset = -15, count = 30, startMessageId = targetId)
+                .onSuccess { parsed ->
+                    _uiState.update { state ->
+                        val merged = sortMessages(parsed.messages + state.messages)
+                        state.copy(
+                            messages = merged,
+                            authors = state.authors + parsed.authors,
+                            isLoading = false
+                        )
+                    }
+                    _scrollEvents.tryEmit(ChatScrollEvent.JumpToId(targetId, isSmooth = true, highlight = true))
+                }
+                .onFailure { error ->
+                    _uiState.update { it.copy(isLoading = false, error = error.message) }
+                }
         }
     }
 
     fun returnFromJump() {
+        val sourceId = _uiState.value.jumpSourceId
         _uiState.update { it.copy(isJumped = false, jumpSourceId = null) }
-        loadMessages(isRefresh = true)
+        viewModelScope.launch {
+            if (sourceId != null && _uiState.value.messages.any { it.id == sourceId }) {
+                _scrollEvents.emit(ChatScrollEvent.JumpToId(sourceId, isSmooth = true, highlight = true))
+            } else {
+                loadMessages(isRefresh = true)
+                _scrollEvents.emit(ChatScrollEvent.ScrollToBottom)
+            }
+        }
+    }
+
+    fun enterSearchMode() {
+        _uiState.update { it.copy(isSearchMode = true, searchQuery = "", searchResultIds = emptyList(), currentSearchIndex = -1) }
+    }
+
+    fun exitSearchMode() {
+        searchJob?.cancel()
+        _uiState.update { it.copy(isSearchMode = false, searchQuery = "", searchResultIds = emptyList(), currentSearchIndex = -1) }
+    }
+
+    fun updateSearchQuery(query: String) {
+        _uiState.update { it.copy(searchQuery = query) }
+        searchJob?.cancel()
+        if (query.isBlank()) {
+            _uiState.update { it.copy(searchResultIds = emptyList(), currentSearchIndex = -1) }
+            return
+        }
+        searchJob = viewModelScope.launch {
+            delay(250)
+            val dbResults = messagesRepository.searchMessagesInChat(peerId, query)
+            val memoryResults = _uiState.value.messages.filter {
+                !it.isDeleted && it.text.contains(query, ignoreCase = true)
+            }.map { it.id }
+
+            val allResults = (dbResults + memoryResults).distinct().sortedDescending()
+            val newIndex = if (allResults.isNotEmpty()) 0 else -1
+            _uiState.update { it.copy(searchResultIds = allResults, currentSearchIndex = newIndex) }
+            if (newIndex != -1) {
+                jumpToMessage(allResults[newIndex])
+            }
+        }
+    }
+
+    fun navigateToNextSearchResult() {
+        val results = _uiState.value.searchResultIds
+        val cur = _uiState.value.currentSearchIndex
+        if (results.isEmpty() || cur + 1 >= results.size) return
+        val nextIndex = cur + 1
+        _uiState.update { it.copy(currentSearchIndex = nextIndex) }
+        jumpToMessage(results[nextIndex])
+    }
+
+    fun navigateToPrevSearchResult() {
+        val results = _uiState.value.searchResultIds
+        val cur = _uiState.value.currentSearchIndex
+        if (results.isEmpty() || cur - 1 < 0) return
+        val prevIndex = cur - 1
+        _uiState.update { it.copy(currentSearchIndex = prevIndex) }
+        jumpToMessage(results[prevIndex])
     }
 
     private fun isPeerMatch(eventPeerId: Int): Boolean {
-        return eventPeerId == this.peerId ||
-               (this.peerId >= 2000000000 && eventPeerId == (this.peerId - 2000000000)) ||
-               (this.peerId < 2000000000 && eventPeerId == (this.peerId + 2000000000))
+        if (eventPeerId == this.peerId) return true
+        if (this.peerId >= 2000000000 && eventPeerId == (this.peerId - 2000000000)) return true
+        if (this.peerId in 1 until 2000000000 && eventPeerId == (this.peerId + 2000000000)) return true
+        if (this.peerId < 0 && eventPeerId == -this.peerId) return true
+        if (eventPeerId < 0 && this.peerId == -eventPeerId) return true
+        return false
     }
 
     // LongPoll Realtime Handlers
     override fun onNewMessage(messageId: Int, peerId: Int, timestamp: Long, text: String, fromId: Int, isOut: Boolean) {
         if (isPeerMatch(peerId)) {
+            val normalizedTimestamp = if (timestamp > 10000000000L) timestamp / 1000 else timestamp
             _uiState.update { state ->
                 val pendingMatch = if (isOut) {
                     state.messages.find { pending ->
-                        pending.id < 0 && (
-                            (pending.text.isNotBlank() && pending.text == text) ||
-                            (pending.text.isBlank() && text.isBlank()) ||
-                            (kotlin.math.abs(timestamp - pending.date) < 25)
+                        (pending.id == messageId || pending.id < 0) && (
+                            (pending.text.isNotBlank() && (pending.text == text || text == "[Вложение]" || pending.text.trim() == text.trim())) ||
+                            (pending.text.isBlank() && (text.isBlank() || text == "[Вложение]")) ||
+                            (pending.stickerId != null) ||
+                            (pending.attachments.isNotEmpty()) ||
+                            (pending.replyMessage != null) ||
+                            (pending.fwdMessages.isNotEmpty()) ||
+                            (kotlin.math.abs(normalizedTimestamp - pending.date) < 60)
                         )
                     }
                 } else null
 
-                val realText = if (text.isBlank() || text == "[Вложение]") (pendingMatch?.text ?: text) else text
+                val existingMsg = state.messages.find { it.id == messageId }
+                val realText = if (text.isBlank() || text == "[Вложение]") (pendingMatch?.text ?: existingMsg?.text ?: text) else text
 
                 val newMsg = ChatMessage(
                     id = messageId,
                     peerId = this.peerId,
                     fromId = fromId,
                     text = realText,
-                    date = timestamp,
+                    date = normalizedTimestamp,
                     isOutgoing = isOut,
-                    isRead = false,
-                    attachments = pendingMatch?.attachments ?: emptyList(),
-                    replyMessage = pendingMatch?.replyMessage,
-                    fwdMessages = pendingMatch?.fwdMessages ?: emptyList(),
-                    stickerId = pendingMatch?.stickerId
+                    isRead = existingMsg?.isRead == true || pendingMatch?.isRead == true,
+                    attachments = if (pendingMatch?.attachments?.isNotEmpty() == true) pendingMatch.attachments else (existingMsg?.attachments ?: emptyList()),
+                    replyMessage = pendingMatch?.replyMessage ?: existingMsg?.replyMessage,
+                    fwdMessages = if (pendingMatch?.fwdMessages?.isNotEmpty() == true) pendingMatch.fwdMessages else (existingMsg?.fwdMessages ?: emptyList()),
+                    stickerId = pendingMatch?.stickerId ?: existingMsg?.stickerId,
+                    conversationMessageId = existingMsg?.conversationMessageId ?: pendingMatch?.conversationMessageId
                 )
 
                 val filtered = state.messages.filter { msg ->
@@ -1321,35 +1893,111 @@ class ChatViewModel(
             }
             if (isOut) {
                 _scrollEvents.tryEmit(ChatScrollEvent.ScrollToBottom)
+            } else {
+                _scrollEvents.tryEmit(ChatScrollEvent.ScrollToBottomIfAtBottom)
             }
         }
     }
 
     override fun onOutgoingMessagesRead(peerId: Int, localId: Int) {
+        onOutgoingMessagesRead(peerId, localId, -1)
+    }
+
+    override fun onOutgoingMessagesRead(peerId: Int, localId: Int, count: Int) {
         if (isPeerMatch(peerId)) {
             _uiState.update { state ->
-                state.copy(messages = state.messages.map {
-                    if (it.isOutgoing && (localId <= 0 || it.id <= localId)) it.copy(isRead = true) else it
-                })
+                val updatedMessages = if (count == 0) {
+                    state.messages.map {
+                        if (it.isOutgoing && !it.isRead) it.copy(isRead = true) else it
+                    }
+                } else {
+                    val outgoing = state.messages.filter { it.isOutgoing }.sortedWith { a, b ->
+                        when {
+                            a.id > 0 && b.id > 0 -> a.id.compareTo(b.id)
+                            else -> a.date.compareTo(b.date)
+                        }
+                    }
+                    val unreadIds = if (count > 0 && count < outgoing.size) {
+                        outgoing.takeLast(count).map { it.id }.toSet()
+                    } else if (count > 0) {
+                        outgoing.map { it.id }.toSet()
+                    } else emptySet()
+
+                    state.messages.map { msg ->
+                        if (!msg.isOutgoing) {
+                            msg
+                        } else {
+                            val isMatchByLocalId = (localId <= 0) ||
+                                (msg.conversationMessageId != null && msg.conversationMessageId <= localId) ||
+                                (msg.id > 0 && msg.id <= localId)
+                            val isReadByCount = if (count >= 0) !unreadIds.contains(msg.id) else false
+
+                            if (msg.isRead || isMatchByLocalId || isReadByCount) {
+                                msg.copy(isRead = true)
+                            } else {
+                                msg
+                            }
+                        }
+                    }
+                }
+                state.copy(messages = updatedMessages)
             }
         }
     }
 
     override fun onIncomingMessagesRead(peerId: Int, localId: Int) {
+        onIncomingMessagesRead(peerId, localId, -1)
+    }
+
+    override fun onIncomingMessagesRead(peerId: Int, localId: Int, count: Int) {
         if (isPeerMatch(peerId)) {
             _uiState.update { state ->
-                state.copy(messages = state.messages.map {
-                    if (!it.isOutgoing && (localId <= 0 || it.id <= localId)) it.copy(isRead = true) else it
-                })
+                val updatedMessages = if (count == 0) {
+                    state.messages.map {
+                        if (!it.isOutgoing && !it.isRead) it.copy(isRead = true) else it
+                    }
+                } else {
+                    val incoming = state.messages.filter { !it.isOutgoing }.sortedWith { a, b ->
+                        when {
+                            a.id > 0 && b.id > 0 -> a.id.compareTo(b.id)
+                            else -> a.date.compareTo(b.date)
+                        }
+                    }
+                    val unreadIds = if (count > 0 && count < incoming.size) {
+                        incoming.takeLast(count).map { it.id }.toSet()
+                    } else if (count > 0) {
+                        incoming.map { it.id }.toSet()
+                    } else emptySet()
+
+                    state.messages.map { msg ->
+                        if (msg.isOutgoing) {
+                            msg
+                        } else {
+                            val isMatchByLocalId = (localId <= 0) ||
+                                (msg.conversationMessageId != null && msg.conversationMessageId <= localId) ||
+                                (msg.id > 0 && msg.id <= localId)
+                            val isReadByCount = if (count >= 0) !unreadIds.contains(msg.id) else false
+
+                            if (msg.isRead || isMatchByLocalId || isReadByCount) {
+                                msg.copy(isRead = true)
+                            } else {
+                                msg
+                            }
+                        }
+                    }
+                }
+                state.copy(messages = updatedMessages)
             }
         }
     }
 
     override fun onMessageRead(peerId: Int, localId: Int) {
-        if (isPeerMatch(peerId)) {
+        if (peerId == 0 || isPeerMatch(peerId)) {
             _uiState.update { state ->
                 state.copy(messages = state.messages.map {
-                    if (localId <= 0 || it.id <= localId) it.copy(isRead = true) else it
+                    if (it.id == localId || (it.conversationMessageId != null && it.conversationMessageId == localId)) {
+                        it.copy(isRead = true)
+                    } else it
                 })
             }
         }
@@ -1357,7 +2005,9 @@ class ChatViewModel(
 
     override fun onMessageEdit(messageId: Int, peerId: Int, newText: String) {
         if (isPeerMatch(peerId)) {
-            messagesRepository.updateCachedMessage(this.peerId, messageId, newText)
+            viewModelScope.launch {
+                messagesRepository.updateCachedMessage(this@ChatViewModel.peerId, messageId, newText)
+            }
             _uiState.update { state ->
                 state.copy(messages = state.messages.map {
                     if (it.id == messageId) it.copy(text = newText, isEdited = true) else it
@@ -1368,7 +2018,9 @@ class ChatViewModel(
 
     override fun onMessageDelete(messageId: Int, peerId: Int) {
         if (isPeerMatch(peerId)) {
-            messagesRepository.markCachedMessageDeleted(this.peerId, messageId)
+            viewModelScope.launch {
+                messagesRepository.markCachedMessageDeleted(this@ChatViewModel.peerId, messageId)
+            }
             _uiState.update { state ->
                 state.copy(messages = state.messages.map {
                     if (it.id == messageId) it.copy(isDeleted = true) else it
@@ -1492,6 +2144,8 @@ class MusicViewModel(
     private val initialUserId: Int? = null,
 ) : ViewModel() {
 
+    private val pageSize = 50
+
     private val _uiState = MutableStateFlow(MusicUiState(
         isLoading = true,
         mode = if (initialUserId != null) MusicMode.Tracks else MusicMode.Main
@@ -1594,7 +2248,6 @@ class MusicViewModel(
             _uiState.update { it.copy(isLoading = false, isRefreshing = false) }
             return
         }
-        val pageSize = settingsViewModel.tracksPerPage.value
         loadJob?.cancel()
         loadJob = viewModelScope.launch {
             if (_uiState.value.searchQuery.isNotBlank() && isRefresh) {
@@ -1833,7 +2486,6 @@ class MusicViewModel(
         val state = _uiState.value
         if (state.isLoading || state.isLoadingMore || !state.canLoadMore) return
         if (settingsViewModel.offlineMode.value) return
-        val pageSize = settingsViewModel.tracksPerPage.value
 
         viewModelScope.launch {
             _uiState.update { it.copy(isLoadingMore = true) }
@@ -2045,6 +2697,7 @@ data class ProfileUiState(
     val isDownloadingAll: Boolean = false,
     val error: String? = null,
     val currentUserId: Int? = null,
+    val isArchivedWall: Boolean = false,
 )
 
 class ProfileViewModel(
@@ -2108,14 +2761,19 @@ class ProfileViewModel(
             }
             val offset = if (refresh) 0 else _uiState.value.wallPosts.size
             val target = userIdOrName ?: "0"
+            val filter = if (_uiState.value.isArchivedWall) "archived" else "all"
 
-            profileRepository.loadProfileFull(target, offset, 20)
+            profileRepository.loadProfileFull(target, offset, 20, filter)
                 .onSuccess { (profile, posts) ->
+                    val isMe = _uiState.value.currentUserId != null && profile.id == _uiState.value.currentUserId
+                    val canViewArchive = isMe || (profile.isGroup && profile.isAdmin)
+                    val effectiveIsArchived = _uiState.value.isArchivedWall && canViewArchive
                     _uiState.update {
                         val newList = if (refresh) posts else it.wallPosts + posts
                         it.copy(
                             profile = profile,
                             wallPosts = newList,
+                            isArchivedWall = effectiveIsArchived,
                             isLoading = false,
                             isRefreshing = false,
                             canLoadMore = posts.size >= 20
@@ -2229,6 +2887,30 @@ class ProfileViewModel(
         }
     }
 
+    fun archivePost(post: Post) {
+        viewModelScope.launch {
+            feedRepository.archivePost(post.ownerId, post.id).onSuccess {
+                _uiState.update { state ->
+                    state.copy(wallPosts = state.wallPosts.filter { it.id != post.id || it.ownerId != post.ownerId })
+                }
+            }.onFailure { error ->
+                AppEvents.showSnackbar(error.message ?: OpenVKMatchaApp.instance.languageManager.getStringOrDefault(com.deliriousvoid.openvkmatcha.R.string.error_action_failed))
+            }
+        }
+    }
+
+    fun unarchivePost(post: Post) {
+        viewModelScope.launch {
+            feedRepository.unarchivePost(post.ownerId, post.id).onSuccess {
+                _uiState.update { state ->
+                    state.copy(wallPosts = state.wallPosts.filter { it.id != post.id || it.ownerId != post.ownerId })
+                }
+            }.onFailure { error ->
+                AppEvents.showSnackbar(error.message ?: OpenVKMatchaApp.instance.languageManager.getStringOrDefault(com.deliriousvoid.openvkmatcha.R.string.error_action_failed))
+            }
+        }
+    }
+
     fun votePoll(post: Post, answerIds: List<Int>) {
         val poll = post.poll ?: return
         viewModelScope.launch {
@@ -2260,7 +2942,8 @@ class ProfileViewModel(
         viewModelScope.launch {
             _uiState.update { it.copy(isLoadingMore = true) }
             val currentOffset = state.wallPosts.size
-            profileRepository.loadUserWall(userId = state.profile.id, offset = currentOffset, count = 20)
+            val filter = if (state.isArchivedWall) "archived" else "all"
+            profileRepository.loadUserWall(userId = state.profile.id, offset = currentOffset, count = 20, filter = filter)
                 .onSuccess { posts ->
                     _uiState.update {
                         it.copy(
@@ -2277,6 +2960,24 @@ class ProfileViewModel(
                     _uiState.update { it.copy(isLoadingMore = false) }
                 }
         }
+    }
+
+    fun toggleArchivedWall(showArchived: Boolean) {
+        val profile = _uiState.value.profile ?: return
+        val currentUserId = _uiState.value.currentUserId
+        val isMe = currentUserId != null && profile.id == currentUserId
+        val canViewArchive = isMe || (profile.isGroup && profile.isAdmin)
+        if (!canViewArchive) return
+        if (_uiState.value.isArchivedWall == showArchived) return
+        _uiState.update {
+            it.copy(
+                isArchivedWall = showArchived,
+                wallPosts = emptyList(),
+                isLoading = true,
+                canLoadMore = true
+            )
+        }
+        loadProfile(refresh = true)
     }
 
     fun toggleFriendship() {
@@ -2414,6 +3115,8 @@ class PlaylistDetailsViewModel(
     private val playlistId: Int,
 ) : ViewModel() {
 
+    private val pageSize = 50
+
     private val _uiState = MutableStateFlow(PlaylistDetailsUiState(isLoading = true))
     val uiState: StateFlow<PlaylistDetailsUiState> = _uiState.asStateFlow()
 
@@ -2432,7 +3135,6 @@ class PlaylistDetailsViewModel(
             _uiState.update { it.copy(isLoading = false) }
             return
         }
-        val pageSize = settingsViewModel.tracksPerPage.value
         viewModelScope.launch {
             _uiState.update {
                 it.copy(
@@ -2555,7 +3257,6 @@ class PlaylistDetailsViewModel(
         val state = _uiState.value
         if (state.isLoading || state.isLoadingMore || !state.canLoadMore) return
         if (settingsViewModel.offlineMode.value) return
-        val pageSize = settingsViewModel.tracksPerPage.value
 
         viewModelScope.launch {
             _uiState.update { it.copy(isLoadingMore = true) }
@@ -2892,7 +3593,7 @@ class CreatePostViewModel(
 
     private val _uiState = MutableStateFlow(CreatePostUiState(
         isGroup = ownerId < 0,
-        isDeveloperMode = OpenVKMatchaApp.instance.getSharedPreferences("settings", Context.MODE_PRIVATE).getBoolean("experimental_features", false)
+        isDeveloperMode = OpenVKMatchaApp.instance.getSharedPreferences("settings", Context.MODE_PRIVATE).getBoolean(PrefKeys.EXPERIMENTAL_FEATURES, false)
     ))
     val uiState = _uiState.asStateFlow()
     
@@ -3076,6 +3777,9 @@ data class CommentsUiState(
     val isDeveloperMode: Boolean = false,
     val isAdmin: Boolean = false,
     val fromGroup: Boolean = false,
+    val stickerPacks: List<com.deliriousvoid.openvkmatcha.data.model.StickerPack> = emptyList(),
+    val recentStickers: List<com.deliriousvoid.openvkmatcha.data.model.StickerItem> = emptyList(),
+    val isLoadingStickers: Boolean = false,
 )
 
 data class RepostUiState(
@@ -3347,7 +4051,7 @@ class CommentsViewModel(
 
     private val _uiState = MutableStateFlow(CommentsUiState(
         isLoading = true,
-        isDeveloperMode = OpenVKMatchaApp.instance.getSharedPreferences("settings", Context.MODE_PRIVATE).getBoolean("experimental_features", false)
+        isDeveloperMode = OpenVKMatchaApp.instance.getSharedPreferences("settings", Context.MODE_PRIVATE).getBoolean(PrefKeys.EXPERIMENTAL_FEATURES, false)
     ))
     val uiState = _uiState.asStateFlow()
     
@@ -3373,6 +4077,26 @@ class CommentsViewModel(
     }
 
     fun setFromGroup(enabled: Boolean) = _uiState.update { it.copy(fromGroup = enabled) }
+
+    fun archivePost(post: Post) {
+        viewModelScope.launch {
+            feedRepository.archivePost(post.ownerId, post.id).onSuccess {
+                loadPost()
+            }.onFailure { error ->
+                AppEvents.showSnackbar(error.message ?: OpenVKMatchaApp.instance.languageManager.getStringOrDefault(com.deliriousvoid.openvkmatcha.R.string.error_action_failed))
+            }
+        }
+    }
+
+    fun unarchivePost(post: Post) {
+        viewModelScope.launch {
+            feedRepository.unarchivePost(post.ownerId, post.id).onSuccess {
+                loadPost()
+            }.onFailure { error ->
+                AppEvents.showSnackbar(error.message ?: OpenVKMatchaApp.instance.languageManager.getStringOrDefault(com.deliriousvoid.openvkmatcha.R.string.error_action_failed))
+            }
+        }
+    }
 
     private fun loadCurrentUserId() {
         viewModelScope.launch {
@@ -3671,6 +4395,45 @@ class CommentsViewModel(
 
             result.onSuccess {
                 _uiState.update { it.copy(inputText = "", pendingAttachments = emptyList(), isSending = false, editingComment = null, replyingTo = null) }
+                loadComments(refresh = true)
+                viewModelScope.launch { _scrollToBottom.emit(Unit) }
+            }.onFailure { err ->
+                _uiState.update { it.copy(isSending = false, error = err.message) }
+            }
+        }
+    }
+
+    fun loadStickerPacks() {
+        if (_uiState.value.stickerPacks.isNotEmpty() || _uiState.value.isLoadingStickers) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingStickers = true) }
+            OpenVKMatchaApp.instance.messagesRepository.getStickerPacks()
+                .onSuccess { response ->
+                    val packs = com.deliriousvoid.openvkmatcha.data.parser.JsonParsers.parseStickerPacks(response)
+                    val uid = _uiState.value.currentUserId ?: OpenVKMatchaApp.instance.accountManager.getCurrentAccount()?.userId?.toIntOrNull() ?: 0
+                    val recents = com.deliriousvoid.openvkmatcha.util.RecentStickersManager().load(uid)
+                    _uiState.update { it.copy(stickerPacks = packs, recentStickers = recents, isLoadingStickers = false) }
+                }
+                .onFailure {
+                    _uiState.update { it.copy(isLoadingStickers = false) }
+                }
+        }
+    }
+
+    fun sendSticker(sticker: com.deliriousvoid.openvkmatcha.data.model.StickerItem) {
+        val uid = _uiState.value.currentUserId ?: OpenVKMatchaApp.instance.accountManager.getCurrentAccount()?.userId?.toIntOrNull() ?: 0
+        val recents = com.deliriousvoid.openvkmatcha.util.RecentStickersManager().record(sticker, uid)
+        _uiState.update { it.copy(recentStickers = recents, isSending = true) }
+        viewModelScope.launch {
+            repository.createComment(
+                ownerId = ownerId,
+                postId = postId,
+                text = "",
+                fromGroup = _uiState.value.fromGroup,
+                replyToComment = _uiState.value.replyingTo?.id,
+                stickerId = sticker.id
+            ).onSuccess {
+                _uiState.update { it.copy(isSending = false, replyingTo = null) }
                 loadComments(refresh = true)
                 viewModelScope.launch { _scrollToBottom.emit(Unit) }
             }.onFailure { err ->
@@ -3993,7 +4756,7 @@ class FriendsViewModel(
             val result = when (currentTab) {
                 0 -> profileRepository.getFriends(userId, offset = state.friends.size)
                 1 -> profileRepository.getFriends(userId, offset = state.friends.size) // This might be tricky if we want ONLY online pagination, but usually it's better to load more general friends and filter
-                2 -> if (state.isMe) profileRepository.getFriendRequests(offset = state.requests.size) 
+                2 -> if (state.isMe) profileRepository.getFriendRequests(offset = state.requests.size)
                      else profileRepository.getFollowers(userId, offset = state.followers.size)
                 else -> Result.success(emptyList())
             }
@@ -4203,8 +4966,9 @@ class GroupsViewModel(
         }
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, canLoadMore = true) }
-            profileRepository.getUserGroups(userId, offset = 0).onSuccess { groups ->
-                _uiState.update { it.copy(groups = groups, isLoading = false, canLoadMore = groups.size >= 50) }
+            profileRepository.getUserGroups(userId, offset = 0).onSuccess { rawGroups ->
+                val groups = rawGroups.filter { it.groupType != "event" }
+                _uiState.update { it.copy(groups = groups, isLoading = false, canLoadMore = rawGroups.size >= 50) }
             }.onFailure { err ->
                 _uiState.update { it.copy(isLoading = false, error = err.message) }
             }
@@ -4214,8 +4978,9 @@ class GroupsViewModel(
     fun loadManagedGroups() {
         viewModelScope.launch {
             _uiState.update { it.copy(canLoadMore = true) }
-            profileRepository.getAdminGroups(offset = 0).onSuccess { groups ->
-                _uiState.update { it.copy(managedGroups = groups, canLoadMore = groups.size >= 50) }
+            profileRepository.getAdminGroups(offset = 0).onSuccess { rawGroups ->
+                val groups = rawGroups.filter { it.groupType != "event" }
+                _uiState.update { it.copy(managedGroups = groups, canLoadMore = rawGroups.size >= 50) }
             }
         }
     }
@@ -4234,15 +4999,16 @@ class GroupsViewModel(
             }
 
             result.onSuccess { newItems ->
+                val filteredItems = newItems.filter { it.groupType != "event" }
                 _uiState.update { currentState ->
                     when (currentTab) {
                         0 -> currentState.copy(
-                            groups = (currentState.groups + newItems).distinctBy { it.id },
+                            groups = (currentState.groups + filteredItems).distinctBy { it.id },
                             isLoadingMore = false,
                             canLoadMore = newItems.size >= 50
                         )
                         1 -> currentState.copy(
-                            managedGroups = (currentState.managedGroups + newItems).distinctBy { it.id },
+                            managedGroups = (currentState.managedGroups + filteredItems).distinctBy { it.id },
                             isLoadingMore = false,
                             canLoadMore = newItems.size >= 50
                         )
@@ -4271,7 +5037,8 @@ class GroupsViewModel(
         searchJob = viewModelScope.launch {
             delay(300) // Debounce
             _uiState.update { it.copy(isSearching = true) }
-            profileRepository.searchGroups(query).onSuccess { list ->
+            profileRepository.searchGroups(query).onSuccess { rawList ->
+                val list = rawList.filter { it.groupType != "event" }
                 _uiState.update { it.copy(searchResults = list, isSearching = false) }
             }.onFailure { e ->
                 _uiState.update { it.copy(isSearching = false, error = e.message) }
@@ -4412,13 +5179,17 @@ data class SendGiftUiState(
     val isLoading: Boolean = false,
     val categoriesWithGifts: List<CategoryWithGifts> = emptyList(),
     val friends: List<UserProfile> = emptyList(),
-    val selectedUserId: Int? = null,
+    val selectedUserIds: Set<Int> = emptySet(),
     val selectedGift: SelectableGift? = null,
     val message: String = "",
     val isAnonymous: Boolean = false,
     val isSent: Boolean = false,
+    val balance: Int? = null,
     val error: String? = null
-)
+) {
+    val selectedUserId: Int?
+        get() = selectedUserIds.firstOrNull()
+}
 
 data class CategoryWithGifts(
     val category: GiftCategory,
@@ -4430,11 +5201,16 @@ class SendGiftViewModel(
     private val settingsViewModel: SettingsViewModel,
     private val initialUserId: Int?
 ) : ViewModel() {
-    private val _uiState = MutableStateFlow(SendGiftUiState(selectedUserId = initialUserId))
+    private val _uiState = MutableStateFlow(
+        SendGiftUiState(
+            selectedUserIds = if (initialUserId != null) setOf(initialUserId) else emptySet()
+        )
+    )
     val uiState: StateFlow<SendGiftUiState> = _uiState.asStateFlow()
 
     init {
         loadCurrentUserId()
+        loadBalance()
         loadAllGifts()
     }
 
@@ -4444,6 +5220,14 @@ class SendGiftViewModel(
                 loadFriends(user.id)
             }.onFailure {
                 loadFriends(0)
+            }
+        }
+    }
+
+    fun loadBalance() {
+        viewModelScope.launch {
+            profileRepository.getBalance().onSuccess { balance ->
+                _uiState.update { it.copy(balance = balance) }
             }
         }
     }
@@ -4476,7 +5260,27 @@ class SendGiftViewModel(
     }
 
     fun selectUser(userId: Int) {
-        _uiState.update { it.copy(selectedUserId = userId) }
+        _uiState.update { it.copy(selectedUserIds = setOf(userId)) }
+    }
+
+    fun toggleUserSelection(userId: Int) {
+        _uiState.update { state ->
+            val set = state.selectedUserIds.toMutableSet()
+            if (set.contains(userId)) {
+                set.remove(userId)
+            } else {
+                set.add(userId)
+            }
+            state.copy(selectedUserIds = set)
+        }
+    }
+
+    fun removeUser(userId: Int) {
+        _uiState.update { state ->
+            val set = state.selectedUserIds.toMutableSet()
+            set.remove(userId)
+            state.copy(selectedUserIds = set)
+        }
     }
 
     fun selectGift(gift: SelectableGift) {
@@ -4494,13 +5298,14 @@ class SendGiftViewModel(
 
     fun send() {
         val state = _uiState.value
-        val userId = state.selectedUserId ?: return
+        val userIds = state.selectedUserIds.toList()
+        if (userIds.isEmpty()) return
         val gift = state.selectedGift ?: return
         
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true) }
             profileRepository.sendGift(
-                userId = userId,
+                userIds = userIds,
                 giftId = gift.id,
                 message = state.message,
                 privacy = if (state.isAnonymous) 1 else 0

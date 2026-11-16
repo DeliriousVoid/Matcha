@@ -234,3 +234,43 @@ fun formatLastSeen(lastSeen: com.deliriousvoid.openvkmatcha.data.model.LastSeen,
         else lm.getStringOrDefault(R.string.last_seen_m, timeStr)
     }
 }
+
+fun getPlatformIconRes(platform: Int?, mobileOnline: Boolean = false): Int {
+    return when (platform) {
+        1 -> R.drawable.ic_mobile_3
+        2, 3 -> R.drawable.ic_ios
+        4 -> R.drawable.ic_android
+        5, 6 -> R.drawable.ic_window
+        else -> if (mobileOnline) R.drawable.ic_mobile_3 else 0
+    }
+}
+
+fun formatShortCount(count: Int): String {
+    return when {
+        count >= 1_000_000 -> {
+            val formatted = String.format(java.util.Locale.US, "%.1f", count / 1_000_000.0)
+                .removeSuffix(".0")
+            "${formatted}M"
+        }
+        count >= 1_000 -> {
+            val formatted = String.format(java.util.Locale.US, "%.1f", count / 1_000.0)
+                .removeSuffix(".0")
+            "${formatted}K"
+        }
+        else -> count.toString()
+    }
+}
+
+fun getAgeWord(age: Int): String {
+    val lm = OpenVKMatchaApp.instance.languageManager
+    val mod10 = age % 10
+    val mod100 = age % 100
+    val resId = when {
+        mod10 == 1 && mod100 != 11 -> R.string.age_word_1
+        mod10 in 2..4 && mod100 !in 12..14 -> R.string.age_word_24
+        else -> R.string.age_word_50
+    }
+    return lm.getStringOrDefault(resId, age).replace(age.toString(), "").trim()
+}
+
+

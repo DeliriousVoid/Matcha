@@ -113,7 +113,7 @@ class CreateChatViewModel(
     fun createChat(context: Context, onSuccess: (Int, String) -> Unit) {
         val title = _uiState.value.title.trim()
         val userIds = _uiState.value.selectedUserIds.toList()
-        if (title.isBlank() || userIds.isEmpty() || _uiState.value.isCreating) return
+        if (title.isBlank() || _uiState.value.isCreating) return
 
         viewModelScope.launch {
             _uiState.update { it.copy(isCreating = true, error = null) }

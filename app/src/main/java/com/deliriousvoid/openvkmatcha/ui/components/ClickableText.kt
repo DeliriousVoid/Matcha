@@ -24,6 +24,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
@@ -46,6 +47,7 @@ fun ParsedText(
     onMusicClick: (Int) -> Unit = {},
     onPlaylistClick: (Int, Int) -> Unit = { _, _ -> },
     onChatClick: (Int) -> Unit = {},
+    onJoinChatClick: ((String) -> Unit)? = null,
     onDefaultClick: () -> Unit = {},
     onDefaultLongClick: () -> Unit = {},
     onDoubleTap: ((androidx.compose.ui.geometry.Offset) -> Unit)? = null,
@@ -55,6 +57,8 @@ fun ParsedText(
     linkColor: Color = MaterialTheme.colorScheme.primary,
     maxLines: Int = Int.MAX_VALUE,
     overflow: TextOverflow = TextOverflow.Clip,
+    highlightQuery: String = "",
+    parseMarkdown: Boolean = true,
     onTextLayout: (TextLayoutResult) -> Unit = {}
 ) {
     val context = LocalContext.current
@@ -72,6 +76,7 @@ fun ParsedText(
     val currentOnMusicClick by rememberUpdatedState(onMusicClick)
     val currentOnPlaylistClick by rememberUpdatedState(onPlaylistClick)
     val currentOnChatClick by rememberUpdatedState(onChatClick)
+    val currentOnJoinChatClick by rememberUpdatedState(onJoinChatClick)
     val currentOnDefaultClick by rememberUpdatedState(onDefaultClick)
     val currentOnDefaultLongClick by rememberUpdatedState(onDefaultLongClick)
     val currentOnDoubleTap by rememberUpdatedState(onDoubleTap)
@@ -109,7 +114,18 @@ fun ParsedText(
                     onMusicClick = currentOnMusicClick,
                     onPlaylistClick = currentOnPlaylistClick,
                     onChatClick = currentOnChatClick,
+                    onJoinChatClick = currentOnJoinChatClick,
                     onExternalClick = { url ->
+                        val route = LinkHandler.getRouteForUrl(url)
+                        if (route != null) {
+                            try {
+                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                                    setPackage(context.packageName)
+                                }
+                                context.startActivity(intent)
+                                return@handleLink
+                            } catch (_: Exception) {}
+                        }
                         try {
                             val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
                             context.startActivity(intent)
@@ -122,8 +138,31 @@ fun ParsedText(
         }
     }
 
-    val annotatedString = remember(text, linkColor) {
-        MarkdownParser.parse(text, linkColor)
+    val annotatedString = remember(text, linkColor, highlightQuery, parseMarkdown) {
+        val base = MarkdownParser.parse(text, linkColor, parseMarkdown = parseMarkdown)
+        val cleanHighlight = highlightQuery.trim()
+        if (cleanHighlight.isBlank()) {
+            base
+        } else {
+            AnnotatedString.Builder(base).apply {
+                val rawText = base.text
+                var startIndex = 0
+                while (startIndex < rawText.length) {
+                    val index = rawText.indexOf(cleanHighlight, startIndex, ignoreCase = true)
+                    if (index == -1) break
+                    val endIndex = index + cleanHighlight.length
+                    addStyle(
+                        style = SpanStyle(
+                            background = Color(0xFFFFEB3B).copy(alpha = 0.45f),
+                            fontWeight = FontWeight.Bold
+                        ),
+                        start = index,
+                        end = endIndex
+                    )
+                    startIndex = endIndex
+                }
+            }.toAnnotatedString()
+        }
     }
 
     Box {

@@ -44,6 +44,8 @@ class AboutInstanceViewModel : ViewModel() {
 
             try {
                 coroutineScope {
+                    val isMainInstance = OpenVKMatchaApp.instance.tokenManager.isMainInstance()
+
                     val instanceDeferred = async {
                         api.callMethod(
                             "ovk.aboutInstance",
@@ -54,23 +56,27 @@ class AboutInstanceViewModel : ViewModel() {
                         )
                     }
 
-                    val devUserDeferred = async {
-                        api.callMethod(
-                            "users.get",
-                            mapOf("user_ids" to "20350,13990", "fields" to "photo_200,online,verified,screen_name")
-                        )
-                    }
+                    val devUserDeferred = if (isMainInstance) {
+                        async {
+                            api.callMethod(
+                                "users.get",
+                                mapOf("user_ids" to "20350,13990", "fields" to "photo_200,online,verified,screen_name")
+                            )
+                        }
+                    } else null
 
-                    val devGroupDeferred = async {
-                        api.callMethod(
-                            "groups.getById",
-                            mapOf("group_ids" to "12083", "fields" to "photo_200,verified,screen_name")
-                        )
-                    }
+                    val devGroupDeferred = if (isMainInstance) {
+                        async {
+                            api.callMethod(
+                                "groups.getById",
+                                mapOf("group_ids" to "12083", "fields" to "photo_200,verified,screen_name")
+                            )
+                        }
+                    } else null
 
                     val instanceResult = instanceDeferred.await()
-                    val devUserResult = devUserDeferred.await()
-                    val devGroupResult = devGroupDeferred.await()
+                    val devUserResult = devUserDeferred?.await()
+                    val devGroupResult = devGroupDeferred?.await()
 
                     // Process instance info
                     instanceResult.onSuccess { json ->
@@ -111,19 +117,21 @@ class AboutInstanceViewModel : ViewModel() {
 
                     // Process developers
                     val devs = mutableListOf<UserProfile>()
-                    devUserResult.onSuccess { json ->
-                        val response = json.optJSONArray("response")
-                        if (response != null) {
-                            for (i in 0 until response.length()) {
-                                devs.add(parseUserProfile(response.getJSONObject(i)))
+                    if (isMainInstance) {
+                        devUserResult?.onSuccess { json ->
+                            val response = json.optJSONArray("response")
+                            if (response != null) {
+                                for (i in 0 until response.length()) {
+                                    devs.add(parseUserProfile(response.getJSONObject(i)))
+                                }
                             }
                         }
-                    }
-                    devGroupResult.onSuccess { json ->
-                        val response = json.optJSONArray("response")
-                        if (response != null) {
-                            for (i in 0 until response.length()) {
-                                devs.add(parseUserProfile(response.getJSONObject(i)))
+                        devGroupResult?.onSuccess { json ->
+                            val response = json.optJSONArray("response")
+                            if (response != null) {
+                                for (i in 0 until response.length()) {
+                                    devs.add(parseUserProfile(response.getJSONObject(i)))
+                                }
                             }
                         }
                     }
@@ -141,6 +149,7 @@ class AboutInstanceViewModel : ViewModel() {
         val rawId = json.optInt("id", 0)
         val groupId = json.optInt("group_id", 0)
         val isGroup = json.has("name") || groupId != 0 || rawId < 0
+        val rawJsonStr = try { json.toString(2) } catch (_: Exception) { json.toString() }
         
         val finalId = when {
             groupId != 0 -> -groupId
@@ -158,7 +167,8 @@ class AboutInstanceViewModel : ViewModel() {
             status = json.optString("status", ""),
             online = json.optInt("online") == 1,
             verified = json.optInt("verified") == 1,
-            isGroup = isGroup
+            isGroup = isGroup,
+            rawJson = rawJsonStr
         )
     }
 

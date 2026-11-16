@@ -49,6 +49,17 @@ class TokenManager(private val context: Context) {
         }
     }
 
+    fun isMainInstance(instanceUrl: String? = null): Boolean {
+        val url = instanceUrl ?: getInstance()
+        val host = try {
+            val cleanUrl = if (url.contains("://api.")) url.replace("://api.", "://") else url
+            Uri.parse(if (cleanUrl.contains("://")) cleanUrl else "https://$cleanUrl").host?.lowercase() ?: ""
+        } catch (_: Exception) {
+            ""
+        }
+        return host == "openvk.org" || host.endsWith(".openvk.org") || host == "openvk.xyz" || host.endsWith(".openvk.xyz")
+    }
+
     fun updateAccount(token: String, instance: String) {
         prefs.edit()
             .putString(KEY_TOKEN, token)

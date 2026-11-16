@@ -12,6 +12,7 @@ import androidx.navigation.NavHostController
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.navArgument
 import com.deliriousvoid.openvkmatcha.data.model.PlaylistSource
 import com.deliriousvoid.openvkmatcha.data.model.Video
@@ -38,6 +39,19 @@ import com.deliriousvoid.openvkmatcha.ui.screens.splash.SplashScreen
 import com.deliriousvoid.openvkmatcha.ui.screens.webview.WebViewScreen
 import com.deliriousvoid.openvkmatcha.ui.util.LinkHandler
 import com.deliriousvoid.openvkmatcha.ui.viewmodel.*
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.deliriousvoid.openvkmatcha.ui.components.MiniPlayer
 import com.deliriousvoid.openvkmatcha.util.AppEvents
 import com.deliriousvoid.openvkmatcha.util.SearchCategory
 import kotlinx.coroutines.CoroutineScope
@@ -49,6 +63,7 @@ fun AppNavigation(
     modifier: Modifier = Modifier,
     musicViewModel: MusicViewModel,
     feedViewModel: FeedViewModel,
+    messagesViewModel: MessagesViewModel? = null,
     playerViewModel: PlayerViewModel,
     notificationsViewModel: NotificationsViewModel,
     settingsViewModel: SettingsViewModel,
@@ -63,10 +78,25 @@ fun AppNavigation(
     @Suppress("DEPRECATION")
     clipboardManager: androidx.compose.ui.platform.ClipboardManager,
 ) {
+    val sharedMessagesViewModel: MessagesViewModel = messagesViewModel ?: viewModel(factory = MessagesViewModel.factory())
+
     NavHost(
         navController = navController,
         startDestination = Routes.SPLASH,
-        modifier = modifier.fillMaxSize()
+        modifier = modifier.fillMaxSize(),
+        enterTransition = { androidx.compose.animation.slideInHorizontally(initialOffsetX = { it }, animationSpec = androidx.compose.animation.core.tween(280)) + androidx.compose.animation.fadeIn(animationSpec = androidx.compose.animation.core.tween(280)) },
+        exitTransition = { androidx.compose.animation.slideOutHorizontally(targetOffsetX = { -it / 3 }, animationSpec = androidx.compose.animation.core.tween(280)) + androidx.compose.animation.fadeOut(animationSpec = androidx.compose.animation.core.tween(280)) },
+        popEnterTransition = {
+            if (initialState.destination.route?.startsWith("chat/") == true || initialState.destination.route == Routes.CHAT) {
+                androidx.compose.animation.EnterTransition.None
+            } else {
+                androidx.compose.animation.slideInHorizontally(
+                    initialOffsetX = { -it / 3 },
+                    animationSpec = androidx.compose.animation.core.tween(280)
+                ) + androidx.compose.animation.fadeIn(animationSpec = androidx.compose.animation.core.tween(280))
+            }
+        },
+        popExitTransition = { androidx.compose.animation.slideOutHorizontally(targetOffsetX = { it }, animationSpec = androidx.compose.animation.core.tween(280)) + androidx.compose.animation.fadeOut(animationSpec = androidx.compose.animation.core.tween(280)) }
     ) {
         composable(Routes.SPLASH) {
             SplashScreen(
@@ -192,13 +222,27 @@ fun AppNavigation(
             )
         }
 
-        composable(Routes.MAIN) {
+        composable(
+            route = Routes.MAIN,
+            popEnterTransition = {
+                if (initialState.destination.route?.startsWith("chat/") == true || initialState.destination.route == Routes.CHAT) {
+                    androidx.compose.animation.EnterTransition.None
+                } else {
+                    androidx.compose.animation.slideInHorizontally(
+                        initialOffsetX = { -it / 3 },
+                        animationSpec = androidx.compose.animation.core.tween(280)
+                    ) + androidx.compose.animation.fadeIn(animationSpec = androidx.compose.animation.core.tween(280))
+                }
+            }
+        ) {
             MainScreen(
                 selectedTab = selectedTab,
                 onTabChange = onTabChange,
                 musicViewModel = musicViewModel,
                 feedViewModel = feedViewModel,
+                messagesViewModel = sharedMessagesViewModel,
                 isOfflineMode = isOfflineMode,
+                onOpenArchive = { navController.navigate(Routes.ARCHIVE) },
                 onOpenChat = { peerId: Int, title: String ->
                     navController.navigate(Routes.chatRoute(peerId, title))
                 },
@@ -275,6 +319,9 @@ fun AppNavigation(
                 onOpenTransfer = {
                     navController.navigate(Routes.TRANSFER)
                 },
+                onSendGift = { targetUserId ->
+                    navController.navigate(Routes.sendGiftRoute(targetUserId))
+                },
                 currentUserId = currentUserId
             )
 
@@ -287,6 +334,28 @@ fun AppNavigation(
                     }
                 )
             }
+        }
+
+        composable(
+            route = Routes.ARCHIVE,
+            popEnterTransition = {
+                if (initialState.destination.route?.startsWith("chat/") == true || initialState.destination.route == Routes.CHAT) {
+                    androidx.compose.animation.EnterTransition.None
+                } else {
+                    androidx.compose.animation.slideInHorizontally(
+                        initialOffsetX = { -it / 3 },
+                        animationSpec = androidx.compose.animation.core.tween(280)
+                    ) + androidx.compose.animation.fadeIn(animationSpec = androidx.compose.animation.core.tween(280))
+                }
+            }
+        ) {
+            ArchivedChatsScreen(
+                onConversationClick = { peerId: Int, title: String ->
+                    navController.navigate(Routes.chatRoute(peerId, title))
+                },
+                onBack = { navController.popBackStack() },
+                viewModel = sharedMessagesViewModel
+            )
         }
 
         composable(Routes.TRANSFER) {
@@ -508,6 +577,9 @@ fun AppNavigation(
         ) { backStackEntry ->
             val ownerId = backStackEntry.arguments?.getInt("ownerId") ?: 0
             val postId = backStackEntry.arguments?.getInt("postId") ?: 0
+            val graffitiResult = backStackEntry.savedStateHandle
+                .getStateFlow<Uri?>("graffiti", null)
+                .collectAsState()
             CommentsScreen(
                 ownerId = ownerId,
                 postId = postId,
@@ -522,7 +594,11 @@ fun AppNavigation(
                 },
                 onOpenMusic = { targetId, name ->
                     navController.navigate(Routes.userMusicRoute(targetId, name))
-                }
+                },
+                onOpenGraffiti = {
+                    navController.navigate(Routes.GRAFFITI)
+                },
+                resultGraffiti = graffitiResult.value
             )
         }
 
@@ -532,8 +608,11 @@ fun AppNavigation(
                 onNavigateToGeneral = { navController.navigate(Routes.SETTINGS_GENERAL) },
                 onNavigateToAppearance = { navController.navigate(Routes.SETTINGS_APPEARANCE) },
                 onNavigateToMusic = { navController.navigate(Routes.SETTINGS_MUSIC) },
+                onNavigateToChats = { navController.navigate(Routes.SETTINGS_CHATS) },
                 onNavigateToMatcha = { navController.navigate(Routes.SETTINGS_MATCHA) },
                 onNavigateToDeveloper = { navController.navigate(Routes.SETTINGS_DEVELOPER) },
+                onNavigateToAccounts = { navController.navigate(Routes.SETTINGS_ACCOUNTS) },
+                onNavigateToIgnored = { navController.navigate(Routes.SETTINGS_IGNORED) },
                 onBack = { navController.popBackStack() },
                 onLogout = {
                     navController.navigate(Routes.loginRoute(false)) {
@@ -559,8 +638,6 @@ fun AppNavigation(
         composable(Routes.SETTINGS_GENERAL) {
             GeneralSettingsScreen(
                 viewModel = settingsViewModel,
-                onNavigateToAccounts = { navController.navigate(Routes.SETTINGS_ACCOUNTS) },
-                onNavigateToIgnored = { navController.navigate(Routes.SETTINGS_IGNORED) },
                 onNavigateToAboutInstance = { navController.navigate(Routes.SETTINGS_ABOUT_INSTANCE) },
                 onBack = { navController.popBackStack() }
             )
@@ -651,6 +728,13 @@ fun AppNavigation(
             )
         }
 
+        composable(Routes.SETTINGS_CHATS) {
+            ChatsSettingsScreen(
+                viewModel = settingsViewModel,
+                onBack = { navController.popBackStack() }
+            )
+        }
+
         composable(Routes.SETTINGS_IGNORED) {
             IgnoredSourcesScreen(
                 onOpenProfile = { target: Any ->
@@ -664,21 +748,70 @@ fun AppNavigation(
             arguments = listOf(
                 navArgument("peerId") { type = NavType.IntType },
                 navArgument("title") { type = NavType.StringType; nullable = true; defaultValue = "" }
-            )
+            ),
+            popEnterTransition = { androidx.compose.animation.EnterTransition.None },
+            popExitTransition = { androidx.compose.animation.ExitTransition.None }
         ) { backStackEntry ->
             val peerId = backStackEntry.arguments?.getInt("peerId") ?: 0
             val title = backStackEntry.arguments?.getString("title") ?: ""
+            val graffitiResult = backStackEntry.savedStateHandle
+                .getStateFlow<Uri?>("graffiti", null)
+                .collectAsState()
+
+            val prevEntry = androidx.compose.runtime.remember(backStackEntry) {
+                val stack = navController.currentBackStack.value
+                val chatIndex = stack.indexOfLast { it.id == backStackEntry.id }
+                if (chatIndex > 0) {
+                    stack.subList(0, chatIndex).lastOrNull { it.destination !is androidx.navigation.NavGraph }
+                } else {
+                    navController.previousBackStackEntry
+                }
+            }
+            val prevRoute = androidx.compose.runtime.remember(prevEntry) { prevEntry?.destination?.route }
+            val currentBackStackEntry by navController.currentBackStackEntryAsState()
+            val currentRoute = currentBackStackEntry?.destination?.route
+
             ChatScreen(
                 peerId = peerId,
                 title = title,
                 onBack = { navController.popBackStack() },
+                backgroundContent = {
+                    ChatBackgroundScreen(
+                        currentRoute = currentRoute,
+                        prevRoute = prevRoute,
+                        prevEntry = prevEntry,
+                        selectedTab = selectedTab,
+                        onTabChange = onTabChange,
+                        musicViewModel = musicViewModel,
+                        feedViewModel = feedViewModel,
+                        messagesViewModel = sharedMessagesViewModel,
+                        playerViewModel = playerViewModel,
+                        notificationsViewModel = notificationsViewModel,
+                        settingsViewModel = settingsViewModel,
+                        currentUserId = currentUserId,
+                        isOfflineMode = isOfflineMode
+                    )
+                },
+                messagesViewModel = sharedMessagesViewModel,
+                settingsViewModel = settingsViewModel,
+                notificationsViewModel = notificationsViewModel,
                 onOpenProfile = { target -> navController.navigate(Routes.profileRoute(target)) },
                 onOpenChatInfo = { pId -> navController.navigate(Routes.chatInfoRoute(pId)) },
                 onOpenPost = { ownerId, postId -> navController.navigate(Routes.commentsRoute(ownerId, postId)) },
                 onOpenMusic = { id -> navController.navigate(Routes.userMusicRoute(id, "")) },
                 onOpenPlaylist = { ownerId, playlistId -> navController.navigate(Routes.playlistRoute(ownerId, playlistId, "")) },
                 onOpenChat = { targetPeerId, targetTitle -> navController.navigate(Routes.chatRoute(targetPeerId, targetTitle)) },
-                onSendGift = { targetUserId -> navController.navigate(Routes.sendGiftRoute(targetUserId)) }
+                onSendGift = { targetUserId -> navController.navigate(Routes.sendGiftRoute(targetUserId)) },
+                onOpenExplore = {
+                    onTabChange(MainTab.Explore)
+                    if (!navController.popBackStack(Routes.MAIN, false)) {
+                        navController.navigate(Routes.MAIN)
+                    }
+                },
+                onOpenGraffiti = {
+                    navController.navigate(Routes.GRAFFITI)
+                },
+                resultGraffiti = graffitiResult.value
             )
         }
 
@@ -701,6 +834,24 @@ fun AppNavigation(
                 onChatCreated = { peerId, title ->
                     navController.navigate(Routes.chatRoute(peerId, title)) {
                         popUpTo(Routes.CREATE_CHAT) { inclusive = true }
+                    }
+                }
+            )
+        }
+
+        composable(
+            route = Routes.JOIN_CHAT,
+            arguments = listOf(
+                navArgument("link") { type = NavType.StringType }
+            )
+        ) { backStackEntry ->
+            val link = backStackEntry.arguments?.getString("link") ?: ""
+            JoinChatScreen(
+                link = link,
+                onBack = { navController.popBackStack() },
+                onChatJoined = { peerId ->
+                    navController.navigate(Routes.chatRoute(peerId, "")) {
+                        popUpTo(Routes.JOIN_CHAT) { inclusive = true }
                     }
                 }
             )
@@ -998,6 +1149,9 @@ fun AppNavigation(
             val topicId = backStackEntry.arguments?.getInt("topicId") ?: 0
             val title = backStackEntry.arguments?.getString("title") ?: ""
             val vid = backStackEntry.arguments?.getInt("vid")?.takeIf { it != 0 }
+            val graffitiResult = backStackEntry.savedStateHandle
+                .getStateFlow<Uri?>("graffiti", null)
+                .collectAsState()
             TopicCommentsScreen(
                 groupId = groupId,
                 topicId = topicId,
@@ -1014,7 +1168,11 @@ fun AppNavigation(
                 },
                 onOpenMusic = { targetId, name ->
                     navController.navigate(Routes.userMusicRoute(targetId, name))
-                }
+                },
+                onOpenGraffiti = {
+                    navController.navigate(Routes.GRAFFITI)
+                },
+                resultGraffiti = graffitiResult.value
             )
         }
 
@@ -1066,3 +1224,401 @@ fun AppNavigation(
         }
     }
 }
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ChatBackgroundScreen(
+    currentRoute: String? = null,
+    prevRoute: String?,
+    prevEntry: androidx.navigation.NavBackStackEntry?,
+    selectedTab: MainTab,
+    onTabChange: (MainTab) -> Unit,
+    musicViewModel: MusicViewModel,
+    feedViewModel: FeedViewModel,
+    messagesViewModel: MessagesViewModel,
+    playerViewModel: PlayerViewModel,
+    notificationsViewModel: NotificationsViewModel,
+    settingsViewModel: SettingsViewModel,
+    currentUserId: Int?,
+    isOfflineMode: Boolean
+) {
+    val isCurrentRouteChat = currentRoute == null || currentRoute.startsWith("chat/") || currentRoute == Routes.CHAT
+    val currentTrack by playerViewModel.currentTrack.collectAsState()
+    val isPlaying by playerViewModel.isPlaying.collectAsState()
+    val playbackState by playerViewModel.playbackState.collectAsState()
+    val isBuffering = playbackState == androidx.media3.common.Player.STATE_BUFFERING
+    val queue by playerViewModel.queue.collectAsState()
+    val currentIndex by playerViewModel.currentIndex.collectAsState()
+    val repeatMode by playerViewModel.repeatMode.collectAsState()
+    val artworkCache by playerViewModel.artworkCache.collectAsState()
+    val notificationsState by notificationsViewModel.uiState.collectAsState()
+
+    when {
+        prevRoute == Routes.ARCHIVE -> {
+            val messagesState by messagesViewModel.uiState.collectAsState()
+            if (!isCurrentRouteChat) {
+                ArchivedChatsScreen(
+                    onConversationClick = { _, _ -> },
+                    onBack = {},
+                    modifier = Modifier.fillMaxSize(),
+                    viewModel = messagesViewModel
+                )
+            } else {
+                Scaffold(
+                    contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                    topBar = {
+                        CenterAlignedTopAppBar(
+                            navigationIcon = {
+                                IconButton(onClick = {}) {
+                                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Назад")
+                                }
+                            },
+                            title = {
+                                Column {
+                                    Text(
+                                        text = "Архив",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    val c = messagesState.archivedConversations.size
+                                    val subtitle = when {
+                                        c % 100 in 11..19 -> "$c чатов"
+                                        c % 10 == 1 -> "$c чат"
+                                        c % 10 in 2..4 -> "$c чата"
+                                        else -> "$c чатов"
+                                    }
+                                    Text(
+                                        text = subtitle,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            },
+                            colors = TopAppBarDefaults.topAppBarColors(
+                                containerColor = MaterialTheme.colorScheme.surface
+                            )
+                        )
+                    },
+                    bottomBar = {
+                        if (currentTrack != null) {
+                            Surface(color = MaterialTheme.colorScheme.surface, tonalElevation = 0.dp) {
+                                MiniPlayer(
+                                    currentTrack = currentTrack,
+                                    isPlaying = isPlaying,
+                                    isBuffering = isBuffering,
+                                    queue = queue,
+                                    currentIndex = currentIndex,
+                                    repeatMode = repeatMode,
+                                    artworkCache = artworkCache,
+                                    onPlayPause = {},
+                                    onToggleAdded = {},
+                                    onClick = {},
+                                    onLongClick = {},
+                                    onSkipToQueueItem = {}
+                                )
+                            }
+                        }
+                    }
+                ) { padding ->
+                    ArchivedChatsScreen(
+                        onConversationClick = { _, _ -> },
+                        onBack = {},
+                        modifier = Modifier.padding(padding),
+                        viewModel = messagesViewModel
+                    )
+                }
+            }
+        }
+        prevRoute?.startsWith("chat_info/") == true -> {
+            val prevPeerId = prevEntry?.arguments?.getInt("peerId") ?: 0
+            ChatInfoScreen(
+                peerId = prevPeerId,
+                onBack = {},
+                onOpenProfile = {},
+                onSendGift = {}
+            )
+        }
+        prevRoute?.startsWith("chat/") == true || prevRoute == Routes.CHAT -> {
+            val prevPeerId = prevEntry?.arguments?.getInt("peerId") ?: 0
+            val prevTitle = prevEntry?.arguments?.getString("title") ?: ""
+            ChatScreen(
+                peerId = prevPeerId,
+                title = prevTitle,
+                onBack = {},
+                messagesViewModel = messagesViewModel,
+                settingsViewModel = settingsViewModel,
+                notificationsViewModel = notificationsViewModel,
+                backgroundContent = null
+            )
+        }
+        prevRoute == Routes.MAIN || prevRoute == null -> {
+            val mainContent: @Composable () -> Unit = {
+                MainScreen(
+                    selectedTab = selectedTab,
+                    onTabChange = onTabChange,
+                    musicViewModel = musicViewModel,
+                    feedViewModel = feedViewModel,
+                    messagesViewModel = messagesViewModel,
+                    isOfflineMode = isOfflineMode,
+                    onOpenArchive = {},
+                    onOpenChat = { _, _ -> },
+                    onCreateChat = {},
+                    onOpenPlaylist = { _, _, _ -> },
+                    onOpenListenBrainzPlaylist = { _, _, _ -> },
+                    onOpenProfile = {},
+                    onOpenComments = { _, _ -> },
+                    onOpenFriends = { _, _ -> },
+                    onOpenGroups = { _, _ -> },
+                    onOpenMusic = { _, _ -> },
+                    onOpenGifts = { _, _ -> },
+                    onOpenTopics = { _, _ -> },
+                    onOpenFollowers = { _, _, _ -> },
+                    onOpenPhotos = { _, _ -> },
+                    onOpenEditProfile = {},
+                    onOpenEditGroup = {},
+                    onOpenCreatePost = {},
+                    onOpenWebView = { _, _ -> },
+                    onOpenVideos = {},
+                    onOpenDocs = {},
+                    onOpenNotes = {},
+                    onOpenNoteDetails = { _, _ -> },
+                    onCreateNote = {},
+                    onOpenEvents = {},
+                    onOpenTransfer = {},
+                    onSendGift = {},
+                    currentUserId = currentUserId
+                )
+            }
+
+            if (!isCurrentRouteChat) {
+                Box(
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    mainContent()
+                }
+            } else {
+                Scaffold(
+                    contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                    topBar = {
+                        CenterAlignedTopAppBar(
+                            navigationIcon = {
+                                if (selectedTab == MainTab.Music) {
+                                    IconButton(onClick = {}) {
+                                        Icon(Icons.Default.Search, contentDescription = "Поиск")
+                                    }
+                                } else if (selectedTab == MainTab.Explore && !isOfflineMode) {
+                                    Row {
+                                        IconButton(onClick = {}) { Icon(Icons.Default.Search, contentDescription = "Поиск") }
+                                        IconButton(onClick = {}) { Icon(Icons.Default.QrCodeScanner, contentDescription = "QR") }
+                                    }
+                                } else if (selectedTab == MainTab.Profile) {
+                                    IconButton(onClick = {}) { Icon(Icons.Default.QrCode, contentDescription = "QR") }
+                                }
+                            },
+                            title = {
+                                when (selectedTab) {
+                                    MainTab.Messages -> {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Text(
+                                                text = "Сообщения",
+                                                style = MaterialTheme.typography.titleLarge,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1
+                                            )
+                                        }
+                                    }
+                                    MainTab.Home -> {
+                                        val feedState by feedViewModel.uiState.collectAsState()
+                                        val currentTitle = if (feedState.feedType == FeedType.GLOBAL) "Matcha" else "Подписки"
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Text(currentTitle, maxLines = 1)
+                                            Icon(Icons.Default.ArrowDropDown, null)
+                                        }
+                                    }
+                                    MainTab.Music -> {
+                                        Text("Музыка", style = MaterialTheme.typography.titleMedium, maxLines = 1)
+                                    }
+                                    else -> {
+                                        Text(selectedTab.title, style = MaterialTheme.typography.titleMedium, maxLines = 1)
+                                    }
+                                }
+                            },
+                            actions = {
+                                val unreadCount = notificationsState.unreadCount
+                                IconButton(onClick = {}) {
+                                    BadgedBox(
+                                        badge = {
+                                            if (unreadCount > 0) {
+                                                Badge(
+                                                    containerColor = Color.Red,
+                                                    contentColor = Color.White
+                                                ) {
+                                                    Text(
+                                                        text = if (unreadCount > 99) "99+" else unreadCount.toString(),
+                                                        fontSize = 10.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        lineHeight = 10.sp
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    ) {
+                                        Icon(Icons.Default.Notifications, contentDescription = "Уведомления")
+                                    }
+                                }
+                                IconButton(onClick = {}) {
+                                    Icon(Icons.Default.Settings, contentDescription = "Настройки")
+                                }
+                            },
+                            colors = TopAppBarDefaults.topAppBarColors(
+                                containerColor = MaterialTheme.colorScheme.surface
+                            )
+                        )
+                    },
+                    bottomBar = {
+                        Surface(color = MaterialTheme.colorScheme.surface, tonalElevation = 0.dp) {
+                            Column {
+                                if (currentTrack != null) {
+                                    MiniPlayer(
+                                        currentTrack = currentTrack,
+                                        isPlaying = isPlaying,
+                                        isBuffering = isBuffering,
+                                        queue = queue,
+                                        currentIndex = currentIndex,
+                                        repeatMode = repeatMode,
+                                        artworkCache = artworkCache,
+                                        onPlayPause = {},
+                                        onToggleAdded = {},
+                                        onClick = {},
+                                        onLongClick = {},
+                                        onSkipToQueueItem = {}
+                                    )
+                                }
+                                NavigationBar(containerColor = Color.Transparent, tonalElevation = 0.dp) {
+                                    val navigationTabs by settingsViewModel.navigationTabs.collectAsState()
+                                    val navBarLabelsVisible by settingsViewModel.navBarLabelsVisible.collectAsState()
+                                    val showNavBarNotifications by settingsViewModel.showNavBarNotifications.collectAsState()
+                                    val visibleTabs = if (isOfflineMode) listOf(MainTab.Music) else navigationTabs
+                                    val rowScope = this
+                                    visibleTabs.forEach { tab ->
+                                        val selected = selectedTab == tab
+                                        val badgeCount = if (tab == MainTab.Messages && showNavBarNotifications) notificationsState.unreadMessagesCount else 0
+
+                                        Box(modifier = Modifier.weight(1f)) {
+                                            rowScope.NavigationBarItem(
+                                                selected = selected,
+                                                onClick = {},
+                                                icon = {
+                                                    if (badgeCount > 0) {
+                                                        BadgedBox(
+                                                            badge = {
+                                                                Badge(
+                                                                    containerColor = Color.Red,
+                                                                    contentColor = Color.White
+                                                                ) {
+                                                                    Text(
+                                                                        text = if (badgeCount > 99) "99+" else badgeCount.toString(),
+                                                                        fontSize = 10.sp,
+                                                                        fontWeight = FontWeight.Bold,
+                                                                        lineHeight = 10.sp
+                                                                    )
+                                                                }
+                                                            }
+                                                        ) {
+                                                            Icon(tab.icon(selected), contentDescription = null)
+                                                        }
+                                                    } else {
+                                                        Icon(tab.icon(selected), contentDescription = null)
+                                                    }
+                                                },
+                                                label = if (navBarLabelsVisible) { { Text(tab.title) } } else null,
+                                                alwaysShowLabel = navBarLabelsVisible,
+                                                colors = NavigationBarItemDefaults.colors(
+                                                    selectedIconColor = MaterialTheme.colorScheme.primary,
+                                                    selectedTextColor = MaterialTheme.colorScheme.primary,
+                                                    indicatorColor = Color.Transparent
+                                                )
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                ) { padding ->
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(padding)
+                    ) {
+                        mainContent()
+                    }
+                }
+            }
+        }
+        else -> {
+            if (!isCurrentRouteChat) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(MaterialTheme.colorScheme.background)
+                )
+            } else {
+                Scaffold(
+                    contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                    topBar = {
+                        CenterAlignedTopAppBar(
+                            navigationIcon = {
+                                IconButton(onClick = {}) {
+                                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Назад")
+                                }
+                            },
+                            title = {
+                                val titleArg = prevEntry?.arguments?.getString("title") ?: ""
+                                if (titleArg.isNotEmpty()) {
+                                    Text(titleArg, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            },
+                            colors = TopAppBarDefaults.topAppBarColors(
+                                containerColor = MaterialTheme.colorScheme.surface
+                            )
+                        )
+                    },
+                    bottomBar = {
+                        if (currentTrack != null) {
+                            Surface(color = MaterialTheme.colorScheme.surface, tonalElevation = 0.dp) {
+                                MiniPlayer(
+                                    currentTrack = currentTrack,
+                                    isPlaying = isPlaying,
+                                    isBuffering = isBuffering,
+                                    queue = queue,
+                                    currentIndex = currentIndex,
+                                    repeatMode = repeatMode,
+                                    artworkCache = artworkCache,
+                                    onPlayPause = {},
+                                    onToggleAdded = {},
+                                    onClick = {},
+                                    onLongClick = {},
+                                    onSkipToQueueItem = {}
+                                )
+                            }
+                        }
+                    }
+                ) { padding ->
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(MaterialTheme.colorScheme.background)
+                            .padding(padding)
+                    )
+                }
+            }
+        }
+    }
+}
+

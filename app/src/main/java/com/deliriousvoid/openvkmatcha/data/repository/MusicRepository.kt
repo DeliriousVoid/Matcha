@@ -14,9 +14,11 @@ class MusicRepository(val api: OpenVKApi) {
             return { "tracks": t, "playlists": p };
         """.trimIndent()
     ).map { json ->
-        val response = json.getJSONObject("response")
-        val tracks = JsonParsers.parseAudio(response.getJSONObject("tracks"))
-        val playlists = JsonParsers.parsePlaylists(response.getJSONObject("playlists"))
+        val response = json.optJSONObject("response") ?: org.json.JSONObject()
+        val tracksJson = response.optJSONObject("tracks")
+        val playlistsJson = response.optJSONObject("playlists")
+        val tracks = tracksJson?.let { JsonParsers.parseAudio(it) } ?: emptyList()
+        val playlists = playlistsJson?.let { JsonParsers.parsePlaylists(it) } ?: emptyList()
         Pair(tracks, playlists)
     }
 
